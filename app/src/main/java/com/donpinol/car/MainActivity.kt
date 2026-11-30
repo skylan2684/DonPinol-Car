@@ -211,8 +211,24 @@ class MainActivity : Activity(), LocationListener {
         findViewById<View>(R.id.mapZoomIn).setOnClickListener { map.controller.zoomIn() }
         findViewById<View>(R.id.mapZoomOut).setOnClickListener { map.controller.zoomOut() }
         findViewById<View>(R.id.mapRecenter).setOnClickListener {
-            lastLoc?.let { map.controller.animateTo(GeoPoint(it.latitude, it.longitude)) }
+            following = true
+            renderFollowButton()
+            lastLoc?.let { map.controller.setZoom(17.0); map.controller.animateTo(GeoPoint(it.latitude, it.longitude)) }
         }
+        mapBrightness = prefs.getInt("map_brightness", 1).coerceIn(0, 3)
+        applyMapBrightness(mapBrightness)
+        findViewById<View>(R.id.mapBright).setOnClickListener {
+            mapBrightness = (mapBrightness + 1) % 4
+            prefs.edit().putInt("map_brightness", mapBrightness).apply()
+            applyMapBrightness(mapBrightness)
+            android.widget.Toast.makeText(this, "Brillo del mapa: " + brightNames[mapBrightness], android.widget.Toast.LENGTH_SHORT).show()
+        }
+        // Si mueves o haces zoom con los dedos, el mapa deja de seguirte hasta que toques centrar.
+        map.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_MOVE && following) { following = false; renderFollowButton() }
+            false
+        }
+        renderFollowButton()
         map.setTileSource(TileSourceFactory.MAPNIK)
         map.setMultiTouchControls(true)
         map.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
@@ -223,18 +239,7 @@ class MainActivity : Activity(), LocationListener {
         // Antes de tener GPS: León, Nicaragua.
         map.controller.setCenter(GeoPoint(12.4379, -86.8780))
 
-        // Mapa oscuro azulado para que combine con el tema de la pantalla.
-        val m = ColorMatrix(floatArrayOf(
-            -1f, 0f, 0f, 0f, 255f,
-            0f, -1f, 0f, 0f, 255f,
-            0f, 0f, -1f, 0f, 255f,
-            0f, 0f, 0f, 1f, 0f))
-        m.postConcat(ColorMatrix(floatArrayOf(
-            0.30f, 0f, 0f, 0f, 0f,
-            0f, 0.80f, 0f, 0f, 0f,
-            0f, 0f, 0.78f, 0f, 0f,
-            0f, 0f, 0f, 1f, 0f)))
-        map.overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(m))
+        applyMapBrightness(mapBrightness)
 
         map.overlays.add(CopyrightOverlay(this))
 
@@ -254,12 +259,39 @@ class MainActivity : Activity(), LocationListener {
         map.overlays.add(carMarker)
     }
 
+    private val brightNames = arrayOf("Oscuro", "Medio", "Claro", "Máximo")
+    private var mapBrightness = 1
+    private var following = true
+
+    /** Mapa oscuro turquesa con 4 niveles de claridad (se recuerda el último). */
+    private fun applyMapBrightness(level: Int) {
+        val g = floatArrayOf(1.0f, 1.7f, 2.4f, 3.2f)[level.coerceIn(0, 3)]
+        val off = floatArrayOf(0f, 0f, 18f, 40f)[level.coerceIn(0, 3)]
+        val m = ColorMatrix(floatArrayOf(
+            -1f, 0f, 0f, 0f, 255f,
+            0f, -1f, 0f, 0f, 255f,
+            0f, 0f, -1f, 0f, 255f,
+            0f, 0f, 0f, 1f, 0f))
+        m.postConcat(ColorMatrix(floatArrayOf(
+            0.30f * g, 0f, 0f, 0f, off,
+            0f, 0.80f * g, 0f, 0f, off,
+            0f, 0f, 0.78f * g, 0f, off,
+            0f, 0f, 0f, 1f, 0f)))
+        map.overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(m))
+        map.invalidate()
+    }
+
+    private fun renderFollowButton() {
+        findViewById<android.widget.ImageButton>(R.id.mapRecenter)
+            .setColorFilter(if (following) 0xFF2FE0D0.toInt() else 0xFFFF9B32.toInt())
+    }
+
     private fun showPositionOnMap(loc: Location) {
         val gp = GeoPoint(loc.latitude, loc.longitude)
         carMarker?.apply { position = gp; isEnabled = true }
-        // Seguimiento permanente: siempre centrado en la posición real.
+        // Sigue tu posición mientras no muevas el mapa; el botón de centrar lo vuelve a seguir.
         if (!mapZoomed) { map.controller.setZoom(17.0); mapZoomed = true }
-        map.controller.setCenter(gp)
+        if (following) map.controller.setCenter(gp)
         map.invalidate()
     }
 
