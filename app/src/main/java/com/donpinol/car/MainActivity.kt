@@ -12,6 +12,9 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -36,6 +39,14 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.CopyrightOverlay
+import org.osmdroid.views.overlay.Marker
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -59,6 +70,12 @@ class MainActivity : Activity(), LocationListener {
     private lateinit var progress: ProgressBar
     private lateinit var btnPlay: ImageButton
 
+    // Mapa
+    private lateinit var map: MapView
+    private var carMarker: Marker? = null
+    private var lastMapTouch = 0L
+    private var mapZoomed = false
+
     // GPS
     private var locationManager: LocationManager? = null
     private var lastLoc: Location? = null
@@ -71,8 +88,9 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
         prefs = getSharedPreferences("donpinol", MODE_PRIVATE)
+        configureMapStorage()
+        setContentView(R.layout.activity_main)
         tripMeters = prefs.getFloat("trip_m", 0f).toDouble()
 
         gauge = findViewById(R.id.gauge)
@@ -94,13 +112,20 @@ class MainActivity : Activity(), LocationListener {
         logo.setSpan(ForegroundColorSpan(orange), 9, 12, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         findViewById<TextView>(R.id.logo).text = logo
 
+        setupMap()
         setupButtons()
         showTrip()
         gauge.setSpeed(0f)
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        map.onDetach()
+    }
+
     override fun onResume() {
         super.onResume()
+        map.onResume()
         updateDate()
         updateStatusIcons()
         val filter = IntentFilter().apply {
@@ -118,6 +143,7 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onPause() {
         super.onPause()
+        map.onPause()
         try { unregisterReceiver(tick) } catch (_: Exception) {}
         stopGps()
         stopMedia()
@@ -127,6 +153,80 @@ class MainActivity : Activity(), LocationListener {
 
     @Deprecated("Launcher: el botón Atrás no hace nada en la pantalla principal")
     override fun onBackPressed() { /* Pantalla principal: no salir */ }
+
+    // ---------------------------------------------------------------- Mapa (OpenStreetMap)
+
+    private fun configureMapStorage() {
+        // Los mosaicos se guardan en la memoria de la app: lo que ya viste se ve sin internet.
+        val base = File(filesDir, "osmdroid")
+        Configuration.getInstance().apply {
+            userAgentValue = "DonPinolCar/" + BuildConfig.VERSION_NAME
+            osmdroidBasePath = base
+            osmdroidTileCache = File(base, "tiles")
+            tileFileSystemCacheMaxBytes = 250L * 1024 * 1024
+            tileFileSystemCacheTrimBytes = 200L * 1024 * 1024
+        }
+    }
+
+    private fun setupMap() {
+        map = findViewById(R.id.map)
+        map.setTileSource(TileSourceFactory.MAPNIK)
+        map.setMultiTouchControls(true)
+        map.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+        map.minZoomLevel = 5.0
+        map.maxZoomLevel = 19.0
+        map.isTilesScaledToDpi = true
+        map.controller.setZoom(15.0)
+        // Antes de tener GPS: León, Nicaragua.
+        map.controller.setCenter(GeoPoint(12.4379, -86.8780))
+
+        // Mapa oscuro azulado para que combine con el tema de la pantalla.
+        val m = ColorMatrix(floatArrayOf(
+            -1f, 0f, 0f, 0f, 255f,
+            0f, -1f, 0f, 0f, 255f,
+            0f, 0f, -1f, 0f, 255f,
+            0f, 0f, 0f, 1f, 0f))
+        m.postConcat(ColorMatrix(floatArrayOf(
+            0.55f, 0f, 0f, 0f, 0f,
+            0f, 0.85f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f)))
+        map.overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(m))
+
+        map.overlays.add(CopyrightOverlay(this))
+
+        val d = resources.displayMetrics.density
+        val dot = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(resources.getColor(R.color.orange))
+            setStroke((2 * d).toInt(), 0xFFFFFFFF.toInt())
+            setSize((20 * d).toInt(), (20 * d).toInt())
+        }
+        carMarker = Marker(map).apply {
+            icon = dot
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            setInfoWindow(null)
+            isEnabled = false
+        }
+        map.overlays.add(carMarker)
+
+        // Si tocas el mapa para moverlo, deja de seguirte 15 segundos.
+        map.setOnTouchListener { _, _ ->
+            lastMapTouch = android.os.SystemClock.elapsedRealtime()
+            false
+        }
+    }
+
+    private fun showPositionOnMap(loc: Location) {
+        val gp = GeoPoint(loc.latitude, loc.longitude)
+        carMarker?.apply { position = gp; isEnabled = true }
+        val idle = android.os.SystemClock.elapsedRealtime() - lastMapTouch > 15000
+        if (idle) {
+            if (!mapZoomed) { map.controller.setZoom(17.0); mapZoomed = true }
+            map.controller.setCenter(gp)
+        }
+        map.invalidate()
+    }
 
     // ---------------------------------------------------------------- Botones
 
@@ -277,6 +377,7 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onLocationChanged(loc: Location) {
         val shownKmh = CarLogic.displayKmh(loc.speed, loc.hasSpeed())
+        showPositionOnMap(loc)
         gauge.noSignal = false
         gauge.setSpeed(shownKmh)
 

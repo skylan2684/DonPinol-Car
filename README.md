@@ -7,7 +7,7 @@ También funciona en un teléfono Android 8 o superior.
 ## Qué muestra (solo datos que la radio sí tiene)
 - Velocidad, rumbo y kilómetros del viaje: GPS de la radio.
 - Hora, fecha, wifi y Bluetooth: sistema.
-- Navegación: botones Casa y Trabajo (dirección guardada; mantener presionado para cambiarla) y Abrir mapa.
+- Navegación: mapa real de OpenStreetMap con tu posición GPS (si lo mueves con el dedo, vuelve a seguirte a los 15 s; necesita internet, y lo ya visto se guarda para verlo sin conexión), botones Casa y Trabajo (dirección guardada; mantener presionado para cambiarla) y Abrir mapa (Google Maps u otra app, para ir a un destino).
 - Música: canción, portada y controles de cualquier reproductor (requiere activar "Acceso a notificaciones").
 - Accesos: Mapas, Música, Radio FM, Teléfono, Apps, Ajustes (abren las apps que ya trae la radio).
 

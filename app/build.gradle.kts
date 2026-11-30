@@ -51,6 +51,8 @@ android {
 }
 
 dependencies {
+    // Mapa real (OpenStreetMap): gratis, abierto, sin llaves ni cuenta.
+    implementation("org.osmdroid:osmdroid-android:6.1.18")
     // Solo para las pruebas automáticas; no va dentro de la APK.
     testImplementation("junit:junit:4.13.2")
 }
