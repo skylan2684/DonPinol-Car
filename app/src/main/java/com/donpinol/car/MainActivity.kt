@@ -101,6 +101,7 @@ class MainActivity : Activity(), LocationListener {
     private var locationManager: LocationManager? = null
     private var lastLoc: Location? = null
     private var tripMeters = 0.0
+    private val speedWarning = SpeedWarning()
 
     // Música
     private var sessionManager: MediaSessionManager? = null
@@ -548,6 +549,10 @@ class MainActivity : Activity(), LocationListener {
         showPositionOnMap(loc)
         gauge.noSignal = false
         gauge.setSpeed(shownKmh)
+        speedWarning.observe(loc.speed * 3.6f, loc.hasSpeed() && loc.hasAccuracy() && loc.accuracy <= 30f &&
+            android.os.SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos in 0L..5_000_000_000L) { phrase ->
+            roxyEnabled() && roxy.warnLocally(phrase)
+        }
 
         if (loc.hasBearing() && shownKmh > CarLogic.MOVING_KMH) {
             heading.text = CarLogic.headingText(loc.bearing)
