@@ -67,6 +67,26 @@ object RouteLogic {
         return "$dist · $time"
     }
 
+    /** Distancia (m) de un punto al camino dibujado (aproximación plana, suficiente para decenas de metros). */
+    fun distanceToRoute(lat: Double, lon: Double, pts: List<Pair<Double, Double>>): Double {
+        if (pts.isEmpty()) return Double.MAX_VALUE
+        val kx = 111320.0 * Math.cos(Math.toRadians(lat))
+        val ky = 110540.0
+        fun x(p: Pair<Double, Double>) = (p.second - lon) * kx
+        fun y(p: Pair<Double, Double>) = (p.first - lat) * ky
+        if (pts.size == 1) return Math.hypot(x(pts[0]), y(pts[0]))
+        var best = Double.MAX_VALUE
+        for (i in 0 until pts.size - 1) {
+            val ax = x(pts[i]); val ay = y(pts[i]); val bx = x(pts[i + 1]); val by = y(pts[i + 1])
+            val dx = bx - ax; val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 == 0.0) 0.0 else Math.max(0.0, Math.min(1.0, -(ax * dx + ay * dy) / len2))
+            val d = Math.hypot(ax + t * dx, ay + t * dy)
+            if (d < best) best = d
+        }
+        return best
+    }
+
     /** Llegaste: a menos de 60 m del destino. */
     fun arrived(metersToDestination: Float): Boolean = metersToDestination < 60f
 
@@ -112,4 +132,32 @@ object RouteLogic {
 
     fun route(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double): RouteResult =
         parseRoute(get(routeUrl(fromLat, fromLon, toLat, toLon))) ?: throw RouteException(RouteException.Kind.NO_ROUTE)
+}
+
+/**
+ * Decide cuándo recalcular: te saliste del camino varias lecturas seguidas y pasó un tiempo desde el último
+ * recálculo. Una lectura de GPS poco precisa no cuenta, para no recalcular por un salto del GPS.
+ */
+class OffRouteTracker(
+    private val thresholdM: Double = 60.0,
+    private val needFixes: Int = 3,
+    private val cooldownMs: Long = 20000L
+) {
+    private var off = 0
+    private var lastReroute = Long.MIN_VALUE / 2
+
+    fun update(distToRouteM: Double, accuracyM: Float, nowMs: Long): Boolean {
+        if (accuracyM > 40f) return false
+        if (distToRouteM <= Math.max(thresholdM, accuracyM * 1.5)) { off = 0; return false }
+        off++
+        if (off >= needFixes && nowMs - lastReroute >= cooldownMs) {
+            off = 0
+            lastReroute = nowMs
+            return true
+        }
+        return false
+    }
+
+    /** Ruta nueva: se empieza de cero. */
+    fun reset(nowMs: Long) { off = 0; lastReroute = nowMs }
 }

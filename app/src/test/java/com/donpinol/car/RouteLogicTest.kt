@@ -61,4 +61,52 @@ class RouteLogicTest {
         assertEquals("https://router.project-osrm.org/route/v1/driving/-86.878000,12.437900;-86.870000,12.440000?overview=full&geometries=geojson",
             RouteLogic.routeUrl(12.4379, -86.878, 12.44, -86.87))
     }
+
+    private val calle = listOf(12.4379 to -86.8780, 12.4379 to -86.8700) // recta hacia el este
+
+    @Test fun distanciaAlCamino() {
+        // Sobre la línea
+        assertEquals(0.0, RouteLogic.distanceToRoute(12.4379, -86.8750, calle), 1.0)
+        // ~55 m al norte de la línea (0.0005 grados de latitud)
+        val d = RouteLogic.distanceToRoute(12.4384, -86.8750, calle)
+        assertTrue("d=$d", d in 50.0..60.0)
+        // Pasado el final: mide al extremo
+        assertTrue(RouteLogic.distanceToRoute(12.4379, -86.8680, calle) > 200.0)
+    }
+    @Test fun noRecalculaDentroDelCamino() {
+        val t = OffRouteTracker()
+        repeat(10) { assertFalse(t.update(10.0, 8f, 100_000L + it * 1000L)) }
+    }
+    @Test fun recalculaTrasVariasLecturasFueraDelCamino() {
+        val t = OffRouteTracker()
+        assertFalse(t.update(120.0, 8f, 100_000L))
+        assertFalse(t.update(130.0, 8f, 101_000L))
+        assertTrue(t.update(140.0, 8f, 102_000L))
+    }
+    @Test fun volverAlCaminoReiniciaLaCuenta() {
+        val t = OffRouteTracker()
+        assertFalse(t.update(120.0, 8f, 100_000L))
+        assertFalse(t.update(120.0, 8f, 101_000L))
+        assertFalse(t.update(10.0, 8f, 102_000L))
+        assertFalse(t.update(120.0, 8f, 103_000L))
+        assertFalse(t.update(120.0, 8f, 104_000L))
+        assertTrue(t.update(120.0, 8f, 105_000L))
+    }
+    @Test fun esperaEntreRecalculos() {
+        val t = OffRouteTracker()
+        t.update(120.0, 8f, 100_000L); t.update(120.0, 8f, 101_000L)
+        assertTrue(t.update(120.0, 8f, 102_000L))
+        repeat(5) { assertFalse(t.update(120.0, 8f, 103_000L + it * 1000L)) }
+        assertTrue(t.update(120.0, 8f, 125_000L))
+    }
+    @Test fun gpsPocoPreciso_noCuenta() {
+        val t = OffRouteTracker()
+        repeat(6) { assertFalse(t.update(500.0, 80f, 100_000L + it * 1000L)) }
+    }
+    @Test fun reiniciarDaGraciaEntreRutas() {
+        val t = OffRouteTracker()
+        t.reset(100_000L)
+        t.update(120.0, 8f, 101_000L); t.update(120.0, 8f, 102_000L)
+        assertFalse(t.update(120.0, 8f, 103_000L)) // aún dentro del tiempo de espera
+    }
 }

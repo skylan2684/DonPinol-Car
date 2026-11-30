@@ -341,6 +341,9 @@ class MainActivity : Activity(), LocationListener {
     private var routeDest: GeoPoint? = null
     private var routeName = ""
     private var routeSeq = 0
+    private var routePts: List<Pair<Double, Double>> = emptyList()
+    private val offRoute = OffRouteTracker()
+    private var rerouting = false
     private val routeExec = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private fun setRouteNote(text: String?, clearAfterMs: Long = 0L) {
@@ -369,7 +372,7 @@ class MainActivity : Activity(), LocationListener {
             try {
                 val dest = cachedOrGeocode(addr, from)
                 val r = RouteLogic.route(from.latitude, from.longitude, dest.first, dest.second)
-                runOnUiThread { if (!isFinishing && seq == routeSeq) showRoute(name, GeoPoint(dest.first, dest.second), r) }
+                runOnUiThread { if (!isFinishing && seq == routeSeq) showRoute(name, GeoPoint(dest.first, dest.second), r, true) }
             } catch (e: RouteException) {
                 runOnUiThread { if (!isFinishing && seq == routeSeq) routeProblem(RouteLogic.messageFor(e)) }
             } catch (e: Exception) {
@@ -388,7 +391,7 @@ class MainActivity : Activity(), LocationListener {
         return g
     }
 
-    private fun showRoute(name: String, dest: GeoPoint, r: RouteResult) {
+    private fun showRoute(name: String, dest: GeoPoint, r: RouteResult, zoomToRoute: Boolean) {
         removeRouteOverlays()
         val d = resources.displayMetrics.density
         val geo = r.points.map { GeoPoint(it.first, it.second) }
@@ -415,23 +418,54 @@ class MainActivity : Activity(), LocationListener {
         val at = map.overlays.indexOf(carMarker).let { if (it < 0) map.overlays.size else it }
         map.overlays.add(at, line)
         map.overlays.add(at + 1, marker)
-        routeLine = line; destMarker = marker; routeDest = dest; routeName = name
-        following = false
-        renderFollowButton()
-        map.zoomToBoundingBox(BoundingBox.fromGeoPoints(geo), true, (48 * d).toInt())
+        routeLine = line; destMarker = marker; routeDest = dest; routeName = name; routePts = r.points
+        offRoute.reset(android.os.SystemClock.elapsedRealtime())
+        if (zoomToRoute) {
+            following = false
+            renderFollowButton()
+            map.zoomToBoundingBox(BoundingBox.fromGeoPoints(geo), true, (48 * d).toInt())
+        }
         map.invalidate()
         setRouteNote("$name · ${RouteLogic.summary(r.meters, r.seconds)}  ✕")
+    }
+
+    /** Te saliste del camino: se calcula uno nuevo desde donde estás hasta el mismo destino (el mapa no se mueve). */
+    private fun rerouteFrom(from: Location) {
+        val dest = routeDest ?: return
+        if (rerouting) return
+        rerouting = true
+        val seq = ++routeSeq
+        val name = routeName
+        setRouteNote("Recalculando ruta a $name…")
+        if (roxyEnabled()) roxy.warnLocally("Recalculando la ruta")
+        routeExec.execute {
+            try {
+                val r = RouteLogic.route(from.latitude, from.longitude, dest.latitude, dest.longitude)
+                runOnUiThread {
+                    rerouting = false
+                    if (!isFinishing && seq == routeSeq) showRoute(name, dest, r, false)
+                }
+            } catch (e: Exception) {
+                val msg = if (e is RouteException) RouteLogic.messageFor(e) else "No pude recalcular la ruta"
+                runOnUiThread {
+                    rerouting = false
+                    // Se conserva la ruta anterior; se vuelve a intentar en unos segundos.
+                    if (!isFinishing && seq == routeSeq) setRouteNote("$name · $msg", 6000L)
+                }
+            }
+        }
     }
 
     private fun removeRouteOverlays() {
         routeLine?.let { map.overlays.remove(it) }
         destMarker?.let { map.overlays.remove(it) }
-        routeLine = null; destMarker = null
+        routeLine = null; destMarker = null; routePts = emptyList()
     }
 
     /** Quita la ruta (al tocar el aviso del mapa o al llegar). */
     private fun clearRoute() {
         routeSeq++
+        rerouting = false
         removeRouteOverlays()
         routeDest = null
         setRouteNote(null)
@@ -811,6 +845,9 @@ class MainActivity : Activity(), LocationListener {
                 val n = routeName
                 clearRoute()
                 AppLauncher.toast(this, "Llegaste a $n")
+            } else if (!rerouting && routePts.isNotEmpty()) {
+                val away = RouteLogic.distanceToRoute(loc.latitude, loc.longitude, routePts)
+                if (offRoute.update(away, loc.accuracy, android.os.SystemClock.elapsedRealtime())) rerouteFrom(loc)
             }
         }
     }
