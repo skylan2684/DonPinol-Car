@@ -62,6 +62,8 @@ import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.CopyrightOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.util.BoundingBox
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -232,6 +234,7 @@ class MainActivity : Activity(), LocationListener {
             false
         }
         renderFollowButton()
+        mapStatus.setOnClickListener { if (routeDest != null) clearRoute() }
         map.setTileSource(TileSourceFactory.MAPNIK)
         map.setMultiTouchControls(true)
         map.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
@@ -315,14 +318,124 @@ class MainActivity : Activity(), LocationListener {
                 age > 5000L -> "Buscando señal GPS…"
                 else -> null
             }
-            mapStatus.visibility = if (msg == null) View.GONE else View.VISIBLE
+            val note = routeNote
+            mapStatus.visibility = if (msg == null && note == null) View.GONE else View.VISIBLE
             if (msg != null) {
                 mapStatus.text = msg
+                mapStatus.setTextColor(0xFFFFC857.toInt())
                 gauge.noSignal = true
                 if (age > 10000L) { carMarker?.isEnabled = false; map.invalidate() }
+            } else if (note != null) {
+                mapStatus.text = note
+                mapStatus.setTextColor(0xFF2FE0D0.toInt())
             }
             gpsHandler.postDelayed(this, 2000L)
         }
+    }
+
+    // ---------------------------------------------------------------- Ruta dentro del mapa
+
+    private var routeLine: Polyline? = null
+    private var destMarker: Marker? = null
+    private var routeNote: String? = null
+    private var routeDest: GeoPoint? = null
+    private var routeName = ""
+    private var routeSeq = 0
+    private val routeExec = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun setRouteNote(text: String?, clearAfterMs: Long = 0L) {
+        routeNote = text
+        if (text != null && clearAfterMs > 0) gpsHandler.postDelayed({ if (routeNote == text) { routeNote = null; refreshStatusNow() } }, clearAfterMs)
+        refreshStatusNow()
+    }
+
+    private fun refreshStatusNow() { gpsHandler.removeCallbacks(gpsWatch); gpsWatch.run() }
+
+    private fun routeProblem(text: String) {
+        setRouteNote(text, 9000L)
+        AppLauncher.toast(this, text)
+    }
+
+    /** Casa/Trabajo por voz: calcula el camino por calles y lo dibuja en este mismo mapa (sin abrir otra app). */
+    private fun routeToPlace(work: Boolean) {
+        val name = if (work) "Trabajo" else "Casa"
+        val addr = prefs.getString(if (work) "addr_work" else "addr_home", null)?.trim()
+        if (addr.isNullOrBlank()) { routeProblem("Falta la dirección de $name"); return }
+        val from = lastLoc
+        if (from == null) { routeProblem("Sin señal GPS todavía: no puedo trazar la ruta"); return }
+        val seq = ++routeSeq
+        setRouteNote("Calculando ruta a $name…")
+        routeExec.execute {
+            try {
+                val dest = cachedOrGeocode(addr, from)
+                val r = RouteLogic.route(from.latitude, from.longitude, dest.first, dest.second)
+                runOnUiThread { if (!isFinishing && seq == routeSeq) showRoute(name, GeoPoint(dest.first, dest.second), r) }
+            } catch (e: RouteException) {
+                runOnUiThread { if (!isFinishing && seq == routeSeq) routeProblem(RouteLogic.messageFor(e)) }
+            } catch (e: Exception) {
+                runOnUiThread { if (!isFinishing && seq == routeSeq) routeProblem("No pude trazar la ruta") }
+            }
+        }
+    }
+
+    /** La dirección ya buscada se recuerda: la próxima vez no hace falta internet para ubicarla. */
+    private fun cachedOrGeocode(addr: String, near: Location): Pair<Double, Double> {
+        RouteLogic.parseCoords(addr)?.let { return it }
+        val key = "geo_" + addr.lowercase().hashCode()
+        prefs.getString(key, null)?.let { c -> RouteLogic.parseCoords(c)?.let { return it } }
+        val g = RouteLogic.geocode(addr, near.latitude, near.longitude)
+        prefs.edit().putString(key, RouteLogic.coordsText(g.first, g.second)).apply()
+        return g
+    }
+
+    private fun showRoute(name: String, dest: GeoPoint, r: RouteResult) {
+        removeRouteOverlays()
+        val d = resources.displayMetrics.density
+        val geo = r.points.map { GeoPoint(it.first, it.second) }
+        val line = Polyline(map).apply {
+            setPoints(geo)
+            outlinePaint.color = 0xFF2FE0D0.toInt()
+            outlinePaint.strokeWidth = 6f * d
+            outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+            outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        val pin = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xFFFFC857.toInt())
+            setStroke((3 * d).toInt(), 0xFF0B1316.toInt())
+            setSize((22 * d).toInt(), (22 * d).toInt())
+        }
+        val marker = Marker(map).apply {
+            icon = pin
+            position = dest
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            setInfoWindow(null)
+        }
+        // Debajo del punto del carro, para que tu posición siempre se vea encima.
+        val at = map.overlays.indexOf(carMarker).let { if (it < 0) map.overlays.size else it }
+        map.overlays.add(at, line)
+        map.overlays.add(at + 1, marker)
+        routeLine = line; destMarker = marker; routeDest = dest; routeName = name
+        following = false
+        renderFollowButton()
+        map.zoomToBoundingBox(BoundingBox.fromGeoPoints(geo), true, (48 * d).toInt())
+        map.invalidate()
+        setRouteNote("$name · ${RouteLogic.summary(r.meters, r.seconds)}  ✕")
+    }
+
+    private fun removeRouteOverlays() {
+        routeLine?.let { map.overlays.remove(it) }
+        destMarker?.let { map.overlays.remove(it) }
+        routeLine = null; destMarker = null
+    }
+
+    /** Quita la ruta (al tocar el aviso del mapa o al llegar). */
+    private fun clearRoute() {
+        routeSeq++
+        removeRouteOverlays()
+        routeDest = null
+        setRouteNote(null)
+        map.invalidate()
     }
 
     // ---------------------------------------------------------------- Roxy (voz)
@@ -346,10 +459,7 @@ class MainActivity : Activity(), LocationListener {
             override fun onRoxyText(text: String) { runOnUiThread { roxyText.text = text } }
         }, object : RoxyActions {
             override fun navigate(place: String) {
-                val work = place == "work"
-                val addr = prefs.getString(if (work) "addr_work" else "addr_home", null)
-                if (addr.isNullOrBlank()) AppLauncher.toast(this@MainActivity, "Falta la dirección de " + (if (work) "Trabajo" else "Casa"))
-                else AppLauncher.navigateTo(this@MainActivity, addr)
+                routeToPlace(place == "work")
             }
             override fun music(cmd: String) {
                 val c = controller
@@ -588,10 +698,18 @@ class MainActivity : Activity(), LocationListener {
         }
         AlertDialog.Builder(this)
             .setTitle("Dirección de $name")
-            .setMessage("Se abrirá la navegación hacia este lugar. Mantén presionado el botón para cambiarla.")
+            .setMessage("Escribe barrio y ciudad, o toca «Mi ubicación aquí» estando en ese lugar (lo más seguro). Roxy dibuja la ruta en el mapa. Mantén presionado el botón para cambiarla.")
             .setView(input)
             .setPositiveButton("Guardar") { _, _ ->
                 prefs.edit().putString(key, input.text.toString().trim()).apply()
+            }
+            .setNeutralButton("Mi ubicación aquí") { _, _ ->
+                val l = lastLoc
+                if (l == null) AppLauncher.toast(this, "Sin señal GPS todavía")
+                else {
+                    prefs.edit().putString(key, RouteLogic.coordsText(l.latitude, l.longitude)).apply()
+                    AppLauncher.toast(this, "Guardé tu ubicación actual como $name")
+                }
             }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -686,6 +804,15 @@ class MainActivity : Activity(), LocationListener {
             if (CarLogic.countsForTrip(loc.accuracy, shownKmh, dist)) { tripMeters += dist; showTrip() }
         }
         if (loc.accuracy < CarLogic.MAX_ACCURACY_M) lastLoc = loc
+        routeDest?.let { dest ->
+            val out = FloatArray(1)
+            Location.distanceBetween(loc.latitude, loc.longitude, dest.latitude, dest.longitude, out)
+            if (loc.accuracy < CarLogic.MAX_ACCURACY_M && RouteLogic.arrived(out[0])) {
+                val n = routeName
+                clearRoute()
+                AppLauncher.toast(this, "Llegaste a $n")
+            }
+        }
     }
 
     @Deprecated("Requerido en Android 9 y anteriores")
