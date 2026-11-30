@@ -9,12 +9,19 @@ import java.net.URL
 
 /**
  * Habla con el servidor de Roxy (backend/roxy). La llave de OpenAI NUNCA está en la app:
- * la app solo lleva la dirección del servidor y una clave de acceso limitada.
+ * la app solo lleva la dirección pública del servidor; el token propio de esta radio sale del emparejamiento.
  */
 /** Respuesta de error del servidor de Roxy (por ejemplo 429 limite_diario, 503 contador_no_disponible). */
 class RoxyHttpException(val code: Int, val tag: String) : IOException("Servidor de Roxy: HTTP $code $tag")
 
-class RoxyBackend(private val url: String, private val appKey: String) {
+class RoxyBackend(
+    private val url: String,
+    private val tokenProvider: () -> String?,
+    private val onRejected: () -> Unit = {}
+) {
+    /** Hay token de esta radio guardado (emparejada). Sin él no se llama al servidor. */
+    val isReady: Boolean get() = tokenProvider() != null
+
     class Turn(val user: String, val reply: String, val action: String, val audio: ByteArray?)
 
     /** Solo voz: convierte un texto en audio (para el saludo). */
@@ -41,6 +48,7 @@ class RoxyBackend(private val url: String, private val appKey: String) {
         if (b64.isEmpty()) null else try { Base64.decode(b64, Base64.DEFAULT) } catch (_: Exception) { null }
 
     private fun post(body: JSONObject, readTimeoutMs: Int): JSONObject {
+        val token = tokenProvider() ?: throw RoxyHttpException(401, "sin_emparejar")
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
@@ -48,13 +56,14 @@ class RoxyBackend(private val url: String, private val appKey: String) {
             c.readTimeout = readTimeoutMs
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
-            c.setRequestProperty("x-roxy-key", appKey)
+            c.setRequestProperty("x-roxy-key", token)
             c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) {
                 val tag = try { JSONObject(text).optString("error") } catch (_: Exception) { "" }
+                if (code == 401) onRejected()
                 throw RoxyHttpException(code, tag)
             }
             return JSONObject(text)

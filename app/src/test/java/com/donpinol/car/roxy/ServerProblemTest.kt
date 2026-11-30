@@ -17,8 +17,13 @@ class ServerProblemTest {
         assertFalse(d.offline)
         assertTrue(d.message.contains("no está listo"))
     }
-    @Test fun claveInvalida() {
-        assertTrue(ServerProblem.describe(RoxyHttpException(401, "no_autorizado")).message.contains("clave"))
+    @Test fun tokenRechazadoPideEmparejar() {
+        val d = ServerProblem.describe(RoxyHttpException(401, "no_autorizado"))
+        assertFalse(d.offline)
+        assertTrue(d.message.contains("emparejarme"))
+    }
+    @Test fun prohibidoAvisaASol() {
+        assertTrue(ServerProblem.describe(RoxyHttpException(403, "")).message.contains("Sol"))
     }
     @Test fun sinRedEsOffline() {
         assertTrue(ServerProblem.describe(IOException("timeout")).offline)

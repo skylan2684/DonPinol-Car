@@ -10,7 +10,7 @@ le pide la respuesta a la IA y devuelve la voz de Roxy. **La llave de OpenAI viv
    - `ROXY_APP_KEY`: una clave larga inventada, la misma que lleva la radio.
 3. (Obligatorio) Crear en Supabase el contador diario y poner `SUPABASE_URL` y `SUPABASE_SERVICE_KEY`.
 4. Anotar la dirección final (`https://…/api/roxy`) y guardarla en los secretos de GitHub de DonPinol-Car como
-   `ROXY_URL`, y `ROXY_APP_KEY` como `ROXY_KEY`. La APK se compila con ellos.
+   `ROXY_URL` (opcional: la APK ya trae la dirección pública). La APK NO lleva ninguna clave: cada radio se empareja con un código de un solo uso (`POST /api/pair`) y guarda su token cifrado en el Android Keystore.
 
 ## Límites de gasto (de más fuerte a más débil)
 1. **Límite mensual en OpenAI** (Settings → Limits del proyecto): activar la opción de límite estricto (Enforce a hard limit), no solo alertas. Puede haber un pequeño desfase de facturación.

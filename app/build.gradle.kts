@@ -14,8 +14,8 @@ android {
         versionCode = (System.getenv("DP_VERSION") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0." + (System.getenv("DP_VERSION") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         // Servidor de Roxy (no es secreto; la llave de OpenAI vive solo en el servidor).
-        buildConfigField("String", "ROXY_URL", "\"" + (System.getenv("ROXY_URL") ?: "") + "\"")
-        buildConfigField("String", "ROXY_KEY", "\"" + (System.getenv("ROXY_KEY") ?: "") + "\"")
+        // Direccion publica por defecto; sin clave en la APK: cada radio se empareja con un codigo de un solo uso.
+        buildConfigField("String", "ROXY_URL", "\"" + (System.getenv("ROXY_URL")?.takeIf { it.isNotBlank() } ?: "https://roxy-donpinol-car.vercel.app/api/roxy") + "\"")
     }
 
     buildFeatures {

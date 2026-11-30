@@ -45,7 +45,10 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import com.donpinol.car.roxy.Greeting
 import com.donpinol.car.roxy.RoxyActions
+import com.donpinol.car.roxy.PairingClient
+import com.donpinol.car.roxy.PairingRules
 import com.donpinol.car.roxy.RoxyBackend
+import com.donpinol.car.roxy.TokenStore
 import com.donpinol.car.roxy.RoxyController
 import com.donpinol.car.roxy.RoxyListener
 import com.donpinol.car.roxy.RoxyState
@@ -329,8 +332,14 @@ class MainActivity : Activity(), LocationListener {
     private fun hasMic() = Build.VERSION.SDK_INT < 23 ||
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    private val tokenStore by lazy { TokenStore(this) }
+
     private fun setupRoxy() {
-        val backend = if (BuildConfig.ROXY_URL.isNotBlank()) RoxyBackend(BuildConfig.ROXY_URL, BuildConfig.ROXY_KEY) else null
+        val backend = if (BuildConfig.ROXY_URL.isNotBlank())
+            RoxyBackend(BuildConfig.ROXY_URL, { tokenStore.get() }, {
+                // El servidor revocó o no reconoce el token de esta radio: se borra y hay que emparejar otra vez.
+                tokenStore.clear()
+            }) else null
         roxy = RoxyController(this, backend, object : RoxyListener {
             override fun onState(state: RoxyState) { roxyState = state; renderRoxyChip() }
             override fun onUserText(text: String) { runOnUiThread { roxyText.text = "Tú: $text" } }
@@ -403,10 +412,41 @@ class MainActivity : Activity(), LocationListener {
             RoxyState.LISTENING, RoxyState.THINKING -> roxy.stop()
             else -> {
                 if (BuildConfig.ROXY_URL.isBlank()) { AppLauncher.toast(this, "Roxy aún no tiene servidor conectado"); return }
+                if (!tokenStore.isPaired()) { showPairDialog(); return }
                 if (!hasMic()) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC); return }
                 roxy.startConversation()
             }
         }
+    }
+
+    /** Empareja esta radio con el servidor de Roxy usando un código de un solo uso que da el dueño. */
+    private fun showPairDialog() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            hint = "Código de emparejamiento"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Emparejar a Roxy")
+            .setMessage("Escribe el código de un solo uso que te dieron. Sirve una vez y vence pronto.")
+            .setView(input)
+            .setPositiveButton("Emparejar") { _, _ ->
+                val code = PairingRules.normalize(input.text.toString())
+                val url = PairingRules.pairUrl(BuildConfig.ROXY_URL)
+                if (!PairingRules.isValidCode(code) || url == null) {
+                    AppLauncher.toast(this, "Escribe el código completo")
+                    return@setPositiveButton
+                }
+                AppLauncher.toast(this, "Emparejando…")
+                Thread {
+                    val msg = try {
+                        val token = PairingClient.pair(url, code, "DonPinol Car")
+                        if (tokenStore.save(token)) "Listo: Roxy quedó emparejada." else "No pude guardar la credencial en la radio."
+                    } catch (e: Exception) { PairingRules.messageFor(e) }
+                    runOnUiThread { if (!isFinishing) { AppLauncher.toast(this, msg); renderRoxyChip() } }
+                }.start()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun toggleRoxy() {
@@ -431,7 +471,7 @@ class MainActivity : Activity(), LocationListener {
             val w = weatherNow()
             val cal = Calendar.getInstance()
             val text = Greeting.build(roxyName(), cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), w)
-            runOnUiThread { if (!isFinishing) roxy.greet(text, hasMic() && BuildConfig.ROXY_URL.isNotBlank()) }
+            runOnUiThread { if (!isFinishing) roxy.greet(text, hasMic() && BuildConfig.ROXY_URL.isNotBlank() && tokenStore.isPaired()) }
         }.start()
     }
 
@@ -622,7 +662,7 @@ class MainActivity : Activity(), LocationListener {
         super.onRequestPermissionsResult(code, perms, results)
         val granted = results.isNotEmpty() && results[0] == PackageManager.PERMISSION_GRANTED
         if (code == REQ_LOC && granted) startGps()
-        if (code == REQ_MIC && granted && BuildConfig.ROXY_URL.isNotBlank() && roxyEnabled()) roxy.startConversation()
+        if (code == REQ_MIC && granted && BuildConfig.ROXY_URL.isNotBlank() && tokenStore.isPaired() && roxyEnabled()) roxy.startConversation()
     }
 
     override fun onLocationChanged(loc: Location) {

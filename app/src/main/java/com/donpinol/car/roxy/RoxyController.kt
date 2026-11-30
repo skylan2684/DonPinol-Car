@@ -13,11 +13,13 @@ import java.util.concurrent.Executors
  */
 class RoxyController(
     ctx: Context,
-    private val backend: RoxyBackend?,
+    private val backendRaw: RoxyBackend?,
     private val listener: RoxyListener,
     private val actions: RoxyActions,
     private val contextProvider: () -> JSONObject
 ) {
+    /** Sin emparejar no hay servidor: Roxy habla con la voz local y no pide nada por internet. */
+    private val backend: RoxyBackend? get() = backendRaw?.takeIf { it.isReady }
     private val ui = Handler(Looper.getMainLooper())
     private val exec = Executors.newSingleThreadExecutor()
     private val duck = AudioDucker(ctx)
