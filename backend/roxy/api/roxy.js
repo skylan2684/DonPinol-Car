@@ -6,6 +6,8 @@ const crypto = require('crypto');
 const OPENAI = 'https://api.openai.com/v1';
 const ACTION_RE = /^(none|stop|navigate:(home|work)|music:(play|pause|next|prev)|open:(radio|phone|maps|music))$/;
 
+const PLACE_ACTION = /^(saveplace|goto):(?=[\p{L} ]{1,30}$)\p{L}+(?: \p{L}+)*$/u;
+
 const SYSTEM = [
   'Eres Roxy, la copiloto de voz de Pinol en la radio de su carro. Hablas en español, con voz femenina cálida y un toque',
   'paisa colombiano natural. Conversa con Pinol sobre cualquier tema: contesta la pregunta concreta, explica, calcula, compara o ayúdale a planear.',
@@ -15,6 +17,7 @@ const SYSTEM = [
   'REGLAS: no inventes datos. Para hora, fecha, clima y probabilidad de lluvia usa SOLO el CONTEXTO que recibes; si falta, dilo.',
   'No afirmes que algo es seguro por el clima. No prometas nada que no puedas hacer: solo puedes ejecutar las acciones de la lista.',
   'La lista limita solo las operaciones de la radio. Si una operación requiere acceso ausente, explica qué parte sí puedes resolver. No afirmes haber buscado en internet o ejecutado una acción sin confirmación.',
+  'También puedes devolver saveplace:<nombre> si Pinol te pide guardar su ubicación actual con ese nombre, o goto:<nombre> para ir a un lugar guardado. Por ejemplo: guárdame esta ubicación como la casa de Dania, llévame a la casa de Dania, voy para la casa de Dania. Conserva el nombre hablado completo, de 1 a 30 letras y espacios. Solo Casa y Trabajo por sí solos usan navigate:home/work. Si falta el nombre, pregúntalo con action none. No actúes ante ejemplos, hipótesis o negaciones.',
   'ACCIONES permitidas (campo "action"): none, stop, navigate:home, navigate:work, music:play, music:pause, music:next,',
   'music:prev, open:radio, open:phone, open:maps, open:music. Usa "stop" solo si te pide terminar o callar.',
   'Responde SIEMPRE un objeto JSON: {"reply": "lo que dices en voz alta", "action": "una de las acciones"}.'
@@ -80,6 +83,12 @@ async function think(c, userText, history, context) {
   let out = {};
   try { out = JSON.parse(j.choices[0].message.content); } catch (_) { /* respuesta no válida */ }
   const reply = String(out.reply || '').trim().slice(0, 400) || 'Perdona, no te entendí bien. ¿Me lo repites?';
+  const placeAction = String(out.action || '').normalize('NFC').trim();
+  if (PLACE_ACTION.test(placeAction)) {
+    const [kind, name] = placeAction.split(':');
+    const message = kind === 'saveplace' ? 'Voy a intentar guardar este lugar como ' : 'Voy a buscar la ruta a ';
+    return { reply: message + name + '.', action: placeAction };
+  }
   const action = ACTION_RE.test(String(out.action || '')) ? String(out.action) : 'none';
   return { reply, action };
 }
