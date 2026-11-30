@@ -18,4 +18,6 @@ interface RoxyActions {
     fun music(cmd: String)
     /** app: "radio", "phone", "maps" o "music". */
     fun open(app: String)
+    /** Nombre hablado de un contacto de Roxy (sin números ni símbolos). */
+    fun call(name: String)
 }

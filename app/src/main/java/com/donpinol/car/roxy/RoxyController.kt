@@ -137,13 +137,14 @@ class RoxyController(
 
     /** Solo acciones de la lista blanca; cualquier otra cosa se ignora. */
     private fun runAction(action: String) {
-        val parts = action.split(":")
+        val parts = action.split(":", limit = 2)
         val kind = parts[0]
         val arg = parts.getOrNull(1) ?: ""
         when (kind) {
             "navigate" -> if (arg == "home" || arg == "work") ui.post { actions.navigate(arg) }
             "music" -> if (arg in MUSIC) ui.post { actions.music(arg) }
             "open" -> if (arg in APPS) ui.post { actions.open(arg) }
+            "call" -> com.donpinol.car.ContactBook.sanitizeSpoken(arg).let { n -> if (n.isNotEmpty()) ui.post { actions.call(n) } }
             "stop" -> active = false
         }
     }

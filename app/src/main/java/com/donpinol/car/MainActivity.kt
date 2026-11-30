@@ -333,6 +333,87 @@ class MainActivity : Activity(), LocationListener {
         }
     }
 
+    // ---------------------------------------------------------------- Llamadas por voz
+
+    private var pendingCall: Contact? = null
+
+    private fun contacts(): List<Contact> = ContactBook.parse(prefs.getString("contactos", null))
+    private fun saveContacts(list: List<Contact>) { prefs.edit().putString("contactos", ContactBook.serialize(list)).apply() }
+
+    /** "Llámate a mamá": se busca en los contactos de Roxy (solo aquí, nunca en el servidor) y se marca. */
+    private fun callContact(spoken: String) {
+        val c = ContactBook.find(contacts(), spoken)
+        if (c == null) {
+            val msg = "No tengo a $spoken en mis contactos. Mantén presionado Teléfono para agregarlo."
+            AppLauncher.toast(this, msg)
+            if (roxyEnabled()) roxy.warnLocally("No encuentro a $spoken en mis contactos")
+            return
+        }
+        placeCall(c)
+    }
+
+    private fun placeCall(c: Contact) {
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            pendingCall = c
+            requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), REQ_CALL)
+            return
+        }
+        dial(c, true)
+    }
+
+    /** Marca directo si se puede; si la radio no lo permite, deja el número listo en el marcador. */
+    private fun dial(c: Contact, canCall: Boolean) {
+        val uri = android.net.Uri.parse("tel:" + android.net.Uri.encode(c.number))
+        AppLauncher.toast(this, "Llamando a ${c.name}…")
+        if (canCall && AppLauncher.start(this, Intent(Intent.ACTION_CALL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) return
+        if (AppLauncher.start(this, Intent(Intent.ACTION_DIAL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) {
+            AppLauncher.toast(this, "Esta radio no marca sola: toca llamar en el teléfono")
+            return
+        }
+        AppLauncher.toast(this, "No encontré cómo marcar en esta radio")
+    }
+
+    private fun showContacts() {
+        val list = contacts()
+        val labels = list.map { it.name + "  ·  " + it.number }.toTypedArray()
+        val b = AlertDialog.Builder(this)
+            .setTitle("Contactos de Roxy")
+            .setNeutralButton("Agregar") { _, _ -> addContact() }
+            .setNegativeButton("Cerrar", null)
+        if (list.isEmpty()) b.setMessage("Aquí guardas a quién llamar por voz («Roxy, llama a mamá»). Toca «Agregar».")
+        else b.setItems(labels) { _, i -> placeCall(list[i]) }
+        val dlg = b.show()
+        // Mantén presionado un contacto para quitarlo.
+        dlg.listView?.setOnItemLongClickListener { _, _, i, _ ->
+            AlertDialog.Builder(this).setTitle("¿Quitar a ${list[i].name}?")
+                .setPositiveButton("Quitar") { _, _ -> saveContacts(list.filterIndexed { j, _ -> j != i }); dlg.dismiss(); showContacts() }
+                .setNegativeButton("No", null).show()
+            true
+        }
+    }
+
+    private fun addContact() {
+        val d = resources.displayMetrics.density
+        val name = EditText(this).apply { hint = "Nombre (como lo dirás: mamá, jefe…)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS }
+        val num = EditText(this).apply { hint = "Número"; inputType = InputType.TYPE_CLASS_PHONE }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding((20 * d).toInt(), (8 * d).toInt(), (20 * d).toInt(), 0)
+            addView(name); addView(num)
+        }
+        AlertDialog.Builder(this).setTitle("Agregar contacto").setView(box)
+            .setPositiveButton("Guardar") { _, _ ->
+                val n = name.text.toString().trim()
+                val number = ContactBook.cleanNumber(num.text.toString())
+                if (n.isEmpty() || number == null) AppLauncher.toast(this, "Escribe el nombre y un número válido")
+                else {
+                    saveContacts(contacts().filter { ContactBook.normalize(it.name) != ContactBook.normalize(n) } + Contact(n, number))
+                    AppLauncher.toast(this, "Guardé a $n")
+                }
+            }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
     // ---------------------------------------------------------------- Ruta dentro del mapa
 
     private var routeLine: Polyline? = null
@@ -495,6 +576,7 @@ class MainActivity : Activity(), LocationListener {
             override fun navigate(place: String) {
                 routeToPlace(place == "work")
             }
+            override fun call(name: String) { callContact(name) }
             override fun music(cmd: String) {
                 val c = controller
                 when (cmd) {
@@ -685,6 +767,7 @@ class MainActivity : Activity(), LocationListener {
             val app = AppLauncher.findByLabel(this, "radio", "fm")
             if (app != null) AppLauncher.open(this, app) else AppLauncher.toast(this, "No encontré la app de radio FM")
         }
+        findViewById<View>(R.id.dockPhone).setOnLongClickListener { showContacts(); true }
         findViewById<View>(R.id.dockPhone).setOnClickListener {
             val app = AppLauncher.findByLabel(this, "bluetooth", "teléfono", "telefono", "phone", "bt")
             if (app != null) AppLauncher.open(this, app)
@@ -814,6 +897,7 @@ class MainActivity : Activity(), LocationListener {
         super.onRequestPermissionsResult(code, perms, results)
         val granted = results.isNotEmpty() && results[0] == PackageManager.PERMISSION_GRANTED
         if (code == REQ_LOC && granted) startGps()
+        if (code == REQ_CALL) { val n = pendingCall; pendingCall = null; if (n != null) dial(n, granted) }
         if (code == REQ_MIC && granted && BuildConfig.ROXY_URL.isNotBlank() && tokenStore.isPaired() && roxyEnabled()) roxy.startConversation()
     }
 
@@ -987,5 +1071,6 @@ class MainActivity : Activity(), LocationListener {
         private const val REQ_LOC = 10
         private const val REQ_MIC = 11
         private const val REQ_MIC_ONLY = 12
+        private const val REQ_CALL = 13
     }
 }
