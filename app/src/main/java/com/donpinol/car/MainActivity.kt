@@ -95,6 +95,8 @@ class MainActivity : Activity(), LocationListener {
     private lateinit var roxyChip: TextView
     private lateinit var roxyText: TextView
     private lateinit var roxyPortrait: RoxyPortraitView
+    private lateinit var roxyWave: RoxyWaveView
+    private lateinit var weatherView: TextView
     private var roxyState = RoxyState.REST
     @Volatile private var lastWeather: Greeting.Weather? = null
 
@@ -162,6 +164,7 @@ class MainActivity : Activity(), LocationListener {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(tick, filter, RECEIVER_EXPORTED)
         else registerReceiver(tick, filter)
         startGps()
+        Thread { try { weatherNow() } catch (_: Exception) {} }.start()
         startMedia()
         ui.post(progressTick)
         maybeGreet()
@@ -198,6 +201,18 @@ class MainActivity : Activity(), LocationListener {
     private fun setupMap() {
         map = findViewById(R.id.map)
         mapStatus = findViewById(R.id.mapStatus)
+        weatherView = findViewById(R.id.weather)
+        map.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(v: View, o: android.graphics.Outline) {
+                o.setRoundRect(0, 0, v.width, v.height, 16f * resources.displayMetrics.density)
+            }
+        }
+        map.clipToOutline = true
+        findViewById<View>(R.id.mapZoomIn).setOnClickListener { map.controller.zoomIn() }
+        findViewById<View>(R.id.mapZoomOut).setOnClickListener { map.controller.zoomOut() }
+        findViewById<View>(R.id.mapRecenter).setOnClickListener {
+            lastLoc?.let { map.controller.animateTo(GeoPoint(it.latitude, it.longitude)) }
+        }
         map.setTileSource(TileSourceFactory.MAPNIK)
         map.setMultiTouchControls(true)
         map.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
@@ -317,6 +332,12 @@ class MainActivity : Activity(), LocationListener {
         roxyChip = findViewById(R.id.roxyChip)
         roxyText = findViewById(R.id.roxyText)
         roxyPortrait = findViewById(R.id.roxyPortrait)
+        roxyWave = findViewById(R.id.roxyWave)
+        findViewById<View>(R.id.roxyMic).setOnClickListener { onRoxyTap() }
+        // Roxy se enciende una sola vez con esta versión; después se puede apagar a mano (toque largo).
+        if (!prefs.getBoolean("roxy_on_migr_1021", false)) {
+            prefs.edit().putBoolean("roxy_on", true).putBoolean("roxy_on_migr_1021", true).apply()
+        }
         findViewById<View>(R.id.roxyPanel).apply {
             setOnClickListener { onRoxyTap() }
             setOnLongClickListener { toggleRoxy(); true }
@@ -325,17 +346,17 @@ class MainActivity : Activity(), LocationListener {
     }
 
     private fun renderRoxyChip() {
-        val (label, color) = if (!roxyEnabled()) "Roxy · apagada" to 0xFF5B7285.toInt() else when (roxyState) {
-            RoxyState.REST -> "Roxy" to 0xFF2FE0D0.toInt()
-            RoxyState.LISTENING -> "Roxy · te escucho" to 0xFF2BE38A.toInt()
-            RoxyState.THINKING -> "Roxy · pensando…" to 0xFFFFC857.toInt()
-            RoxyState.SPEAKING -> "Roxy · hablando" to 0xFFFF9B32.toInt()
-            RoxyState.OFFLINE -> "Roxy · sin conexión" to 0xFFFF5C5C.toInt()
-            RoxyState.MIC_ERROR -> "Roxy · sin micrófono" to 0xFFFF5C5C.toInt()
+        val (label, color) = if (!roxyEnabled()) "Apagada" to 0xFF5B7285.toInt() else when (roxyState) {
+            RoxyState.REST -> "Lista" to 0xFF2FE0D0.toInt()
+            RoxyState.LISTENING -> "Te escucho" to 0xFF2BE38A.toInt()
+            RoxyState.THINKING -> "Pensando…" to 0xFFFFC857.toInt()
+            RoxyState.SPEAKING -> "Hablando" to 0xFFFF9B32.toInt()
+            RoxyState.OFFLINE -> "Sin conexión" to 0xFFFF5C5C.toInt()
+            RoxyState.MIC_ERROR -> "Sin micrófono" to 0xFFFF5C5C.toInt()
         }
         val d = resources.displayMetrics.density
         roxyChip.text = label
-        if (::roxyPortrait.isInitialized) roxyPortrait.setRoxyState(roxyState, roxyEnabled())
+        if (::roxyPortrait.isInitialized) { roxyPortrait.setRoxyState(roxyState, roxyEnabled()); roxyWave.setRoxyState(roxyState, roxyEnabled()) }
         roxyChip.background = GradientDrawable().apply {
             cornerRadius = 22 * d
             setColor(0xCC12181B.toInt())
@@ -397,7 +418,10 @@ class MainActivity : Activity(), LocationListener {
         if (cached != null && System.currentTimeMillis() - cached.fetchedAtMillis < 20 * 60 * 1000) return cached
         val loc = knownLocation()
         val fresh = WeatherClient.fetch(loc.first, loc.second)
-        if (fresh != null) lastWeather = fresh
+        if (fresh != null) {
+            lastWeather = fresh
+            runOnUiThread { weatherView.text = "${fresh.tempC} °C"; weatherView.visibility = View.VISIBLE }
+        }
         return fresh
     }
 

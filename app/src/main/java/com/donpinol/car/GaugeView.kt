@@ -17,8 +17,8 @@ import kotlin.math.sin
 class GaugeView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
 ) : View(context, attrs) {
-    private val start = 160f
-    private val sweep = 220f
+    private val start = 135f
+    private val sweep = 270f
     private val maxSpeed = 200f
     private var shown = 0f
     private var target = 0f
@@ -76,15 +76,15 @@ class GaugeView @JvmOverloads constructor(
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
-        val r = min(w * .45f, h * .59f)
+        val r = min(w * .46f, h * .50f)
         if (r <= 2f) return
         val cx = w * .5f
-        val cy = h * .65f
+        val cy = h * .54f
         rect.set(cx-r, cy-r, cx+r, cy+r)
         stroke("#1B3F3C", r*.034f)
         canvas.drawArc(rect, start-6f, sweep+12f, false, p)
         rect.inset(r*.075f, r*.075f)
-        stroke("#222C2E", r*.085f)
+        stroke("#24383A", r*.085f)
         canvas.drawArc(rect, start, sweep, false, p)
         stroke("#805826", r*.085f)
         canvas.drawArc(rect, start+sweep*.82f, sweep*.18f, false, p)
