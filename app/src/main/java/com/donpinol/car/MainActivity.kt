@@ -14,6 +14,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.location.LocationListener
@@ -33,12 +34,24 @@ import android.text.InputType
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
+import com.donpinol.car.roxy.Greeting
+import com.donpinol.car.roxy.RoxyActions
+import com.donpinol.car.roxy.RoxyBackend
+import com.donpinol.car.roxy.RoxyController
+import com.donpinol.car.roxy.RoxyListener
+import com.donpinol.car.roxy.RoxyState
+import com.donpinol.car.roxy.SessionGate
+import com.donpinol.car.roxy.WeatherClient
+import org.json.JSONObject
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
@@ -48,6 +61,7 @@ import org.osmdroid.views.overlay.CopyrightOverlay
 import org.osmdroid.views.overlay.Marker
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -75,6 +89,12 @@ class MainActivity : Activity(), LocationListener {
     private var carMarker: Marker? = null
     private var lastMapTouch = 0L
     private var mapZoomed = false
+
+    // Roxy (voz)
+    private lateinit var roxy: RoxyController
+    private lateinit var roxyChip: TextView
+    private var roxyState = RoxyState.REST
+    @Volatile private var lastWeather: Greeting.Weather? = null
 
     // GPS
     private var locationManager: LocationManager? = null
@@ -113,6 +133,7 @@ class MainActivity : Activity(), LocationListener {
         findViewById<TextView>(R.id.logo).text = logo
 
         setupMap()
+        setupRoxy()
         setupButtons()
         showTrip()
         gauge.setSpeed(0f)
@@ -120,6 +141,7 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        roxy.release()
         map.onDetach()
     }
 
@@ -139,10 +161,12 @@ class MainActivity : Activity(), LocationListener {
         startGps()
         startMedia()
         ui.post(progressTick)
+        maybeGreet()
     }
 
     override fun onPause() {
         super.onPause()
+        roxy.stop()
         map.onPause()
         try { unregisterReceiver(tick) } catch (_: Exception) {}
         stopGps()
@@ -226,6 +250,154 @@ class MainActivity : Activity(), LocationListener {
             map.controller.setCenter(gp)
         }
         map.invalidate()
+    }
+
+    // ---------------------------------------------------------------- Roxy (voz)
+
+    private fun roxyEnabled() = prefs.getBoolean("roxy_on", true)
+    private fun roxyName() = prefs.getString("roxy_name", "Pinol") ?: "Pinol"
+    private fun hasMic() = Build.VERSION.SDK_INT < 23 ||
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun setupRoxy() {
+        val backend = if (BuildConfig.ROXY_URL.isNotBlank()) RoxyBackend(BuildConfig.ROXY_URL, BuildConfig.ROXY_KEY) else null
+        roxy = RoxyController(this, backend, object : RoxyListener {
+            override fun onState(state: RoxyState) { roxyState = state; renderRoxyChip() }
+        }, object : RoxyActions {
+            override fun navigate(place: String) {
+                val work = place == "work"
+                val addr = prefs.getString(if (work) "addr_work" else "addr_home", null)
+                if (addr.isNullOrBlank()) AppLauncher.toast(this@MainActivity, "Falta la dirección de " + (if (work) "Trabajo" else "Casa"))
+                else AppLauncher.navigateTo(this@MainActivity, addr)
+            }
+            override fun music(cmd: String) {
+                val c = controller
+                when (cmd) {
+                    "play" -> if (c != null) c.transportControls.play() else openMusicApp()
+                    "pause" -> c?.transportControls?.pause()
+                    "next" -> c?.transportControls?.skipToNext()
+                    "prev" -> c?.transportControls?.skipToPrevious()
+                }
+            }
+            override fun open(app: String) {
+                when (app) {
+                    "radio" -> findViewById<View>(R.id.dockRadio).performClick()
+                    "phone" -> findViewById<View>(R.id.dockPhone).performClick()
+                    "maps" -> AppLauncher.openMaps(this@MainActivity)
+                    "music" -> openMusicApp()
+                }
+            }
+        }, { roxyContext() })
+
+        // Botón provisional de Roxy; el avatar de Sol lo reemplaza usando RoxyListener.onState.
+        val d = resources.displayMetrics.density
+        roxyChip = TextView(this).apply {
+            textSize = 14f
+            setTextColor(0xFFF3F8FF.toInt())
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding((16 * d).toInt(), (8 * d).toInt(), (16 * d).toInt(), (8 * d).toInt())
+            isClickable = true
+            setOnClickListener { onRoxyTap() }
+            setOnLongClickListener { toggleRoxy(); true }
+        }
+        addContentView(roxyChip, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = (12 * d).toInt() })
+        renderRoxyChip()
+    }
+
+    private fun renderRoxyChip() {
+        val (label, color) = if (!roxyEnabled()) "Roxy · apagada" to 0xFF5B7285.toInt() else when (roxyState) {
+            RoxyState.REST -> "Roxy" to 0xFF00D5FF.toInt()
+            RoxyState.LISTENING -> "Roxy · te escucho" to 0xFF2BE38A.toInt()
+            RoxyState.THINKING -> "Roxy · pensando…" to 0xFFFFC857.toInt()
+            RoxyState.SPEAKING -> "Roxy · hablando" to 0xFFFF9B32.toInt()
+            RoxyState.OFFLINE -> "Roxy · sin conexión" to 0xFFFF5C5C.toInt()
+            RoxyState.MIC_ERROR -> "Roxy · sin micrófono" to 0xFFFF5C5C.toInt()
+        }
+        val d = resources.displayMetrics.density
+        roxyChip.text = label
+        roxyChip.background = GradientDrawable().apply {
+            cornerRadius = 22 * d
+            setColor(0xCC071827.toInt())
+            setStroke((2 * d).toInt(), color)
+        }
+    }
+
+    private fun onRoxyTap() {
+        if (!roxyEnabled()) { toggleRoxy(); return }
+        when (roxyState) {
+            RoxyState.SPEAKING -> roxy.interrupt()
+            RoxyState.LISTENING, RoxyState.THINKING -> roxy.stop()
+            else -> {
+                if (BuildConfig.ROXY_URL.isBlank()) { AppLauncher.toast(this, "Roxy aún no tiene servidor conectado"); return }
+                if (!hasMic()) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC); return }
+                roxy.startConversation()
+            }
+        }
+    }
+
+    private fun toggleRoxy() {
+        val on = !roxyEnabled()
+        prefs.edit().putBoolean("roxy_on", on).apply()
+        if (!on) roxy.stop()
+        renderRoxyChip()
+        AppLauncher.toast(this, if (on) "Roxy encendida" else "Roxy apagada")
+    }
+
+    /** Saludo de arranque: una vez por sesión, con hora y clima reales. Si no hay internet, sin clima. */
+    private fun maybeGreet() {
+        if (!roxyEnabled() || roxy.isBusy) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!SessionGate.shouldGreet(now, prefs.getLong("roxy_last_greet", -1L))) return
+        prefs.edit().putLong("roxy_last_greet", now).apply()
+        if (!hasMic() && !prefs.getBoolean("roxy_mic_asked", false)) {
+            prefs.edit().putBoolean("roxy_mic_asked", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC_ONLY)
+        }
+        Thread {
+            val w = weatherNow()
+            val cal = Calendar.getInstance()
+            val text = Greeting.build(roxyName(), cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), w)
+            runOnUiThread { if (!isFinishing) roxy.greet(text, hasMic() && BuildConfig.ROXY_URL.isNotBlank()) }
+        }.start()
+    }
+
+    private fun knownLocation(): Pair<Double, Double> {
+        try {
+            val lm = locationManager ?: getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            val l = lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            if (l != null) return Pair(l.latitude, l.longitude)
+        } catch (_: Exception) {}
+        return Pair(12.4379, -86.8780) // León, Nicaragua, si aún no hay GPS
+    }
+
+    /** Clima de los últimos 20 minutos, o uno nuevo. Se llama fuera del hilo principal. */
+    private fun weatherNow(): Greeting.Weather? {
+        val cached = lastWeather
+        if (cached != null && System.currentTimeMillis() - cached.fetchedAtMillis < 20 * 60 * 1000) return cached
+        val loc = knownLocation()
+        val fresh = WeatherClient.fetch(loc.first, loc.second)
+        if (fresh != null) lastWeather = fresh
+        return fresh
+    }
+
+    /** Datos reales que Roxy puede usar para contestar (hora, fecha, clima). Fuera del hilo principal. */
+    private fun roxyContext(): JSONObject {
+        val cal = Calendar.getInstance()
+        val o = JSONObject()
+            .put("hora", Greeting.timePhrase(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE)))
+            .put("fecha", SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy", Locale("es")).format(Date()))
+        val w = weatherNow()
+        if (w == null) o.put("clima", "no disponible")
+        else {
+            o.put("temperatura_c", w.tempC)
+            Greeting.condition(w.code)?.let { o.put("clima", it) }
+            w.rainChancePct?.let { o.put("probabilidad_lluvia_hoy_pct", it) }
+            o.put("clima_consultado_hace_min", (System.currentTimeMillis() - w.fetchedAtMillis) / 60000)
+        }
+        return o
     }
 
     // ---------------------------------------------------------------- Botones
@@ -372,7 +544,9 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, perms, results)
-        if (code == REQ_LOC && results.isNotEmpty() && results[0] == PackageManager.PERMISSION_GRANTED) startGps()
+        val granted = results.isNotEmpty() && results[0] == PackageManager.PERMISSION_GRANTED
+        if (code == REQ_LOC && granted) startGps()
+        if (code == REQ_MIC && granted && BuildConfig.ROXY_URL.isNotBlank() && roxyEnabled()) roxy.startConversation()
     }
 
     override fun onLocationChanged(loc: Location) {
@@ -526,5 +700,7 @@ class MainActivity : Activity(), LocationListener {
 
     companion object {
         private const val REQ_LOC = 10
+        private const val REQ_MIC = 11
+        private const val REQ_MIC_ONLY = 12
     }
 }
