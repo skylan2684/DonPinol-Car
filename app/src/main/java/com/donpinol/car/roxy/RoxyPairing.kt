@@ -5,7 +5,6 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import androidx.annotation.RequiresApi
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -106,7 +105,6 @@ class TokenStore(ctx: Context) {
 
     fun clear() { prefs.edit().remove(KEY_TOKEN).apply() }
 
-    @RequiresApi(23)
     private fun secretKey(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
