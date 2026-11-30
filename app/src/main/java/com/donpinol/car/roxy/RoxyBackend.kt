@@ -11,6 +11,9 @@ import java.net.URL
  * Habla con el servidor de Roxy (backend/roxy). La llave de OpenAI NUNCA está en la app:
  * la app solo lleva la dirección del servidor y una clave de acceso limitada.
  */
+/** Respuesta de error del servidor de Roxy (por ejemplo 429 limite_diario, 503 contador_no_disponible). */
+class RoxyHttpException(val code: Int, val tag: String) : IOException("Servidor de Roxy: HTTP $code $tag")
+
 class RoxyBackend(private val url: String, private val appKey: String) {
     class Turn(val user: String, val reply: String, val action: String, val audio: ByteArray?)
 
@@ -50,7 +53,10 @@ class RoxyBackend(private val url: String, private val appKey: String) {
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code !in 200..299) throw IOException("Servidor de Roxy: HTTP $code")
+            if (code !in 200..299) {
+                val tag = try { JSONObject(text).optString("error") } catch (_: Exception) { "" }
+                throw RoxyHttpException(code, tag)
+            }
             return JSONObject(text)
         } finally { c.disconnect() }
     }

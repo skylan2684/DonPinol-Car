@@ -104,11 +104,15 @@ class RoxyController(
             if (res !is MicResult.Audio) { if (++empty >= 2) return else continue }
 
             set(RoxyState.THINKING)
-            val turn = try { b.turn(res.wav, history.toList(), contextProvider()) } catch (_: Exception) { null }
+            var failure: Exception? = null
+            val turn = try { b.turn(res.wav, history.toList(), contextProvider()) } catch (e: Exception) { failure = e; null }
             if (!active) return
             if (turn == null) {
-                set(RoxyState.OFFLINE)
-                tts.speakBlocking("No tengo conexión con mi servidor.")
+                // Sin reintentos: cada intento podría gastar. Se avisa la causa real con la voz local.
+                val p = ServerProblem.describe(failure)
+                set(if (p.offline) RoxyState.OFFLINE else RoxyState.REST)
+                ui.post { listener.onRoxyText(p.message) }
+                tts.speakBlocking(p.message)
                 return
             }
             if (turn.user.isBlank()) { if (++empty >= 2) return else continue }
