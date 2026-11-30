@@ -87,13 +87,14 @@ class MainActivity : Activity(), LocationListener {
     // Mapa
     private lateinit var map: MapView
     private var carMarker: Marker? = null
-    private var lastMapTouch = 0L
+    private lateinit var mapStatus: TextView
     private var mapZoomed = false
 
     // Roxy (voz)
     private lateinit var roxy: RoxyController
     private lateinit var roxyChip: TextView
     private lateinit var roxyText: TextView
+    private lateinit var roxyPortrait: RoxyPortraitView
     private var roxyState = RoxyState.REST
     @Volatile private var lastWeather: Greeting.Weather? = null
 
@@ -196,6 +197,7 @@ class MainActivity : Activity(), LocationListener {
 
     private fun setupMap() {
         map = findViewById(R.id.map)
+        mapStatus = findViewById(R.id.mapStatus)
         map.setTileSource(TileSourceFactory.MAPNIK)
         map.setMultiTouchControls(true)
         map.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
@@ -235,22 +237,44 @@ class MainActivity : Activity(), LocationListener {
             isEnabled = false
         }
         map.overlays.add(carMarker)
-
-        // Si tocas el mapa para moverlo, deja de seguirte 15 segundos.
-        map.setOnTouchListener { _, _ ->
-            lastMapTouch = android.os.SystemClock.elapsedRealtime()
-            false
-        }
+    }
     }
 
     private fun showPositionOnMap(loc: Location) {
         val gp = GeoPoint(loc.latitude, loc.longitude)
         carMarker?.apply { position = gp; isEnabled = true }
-        val idle = android.os.SystemClock.elapsedRealtime() - lastMapTouch > 15000
-        if (idle) {
-            if (!mapZoomed) { map.controller.setZoom(17.0); mapZoomed = true }
-            map.controller.setCenter(gp)
+        // Seguimiento permanente: siempre centrado en la posición real.
+        if (!mapZoomed) { map.controller.setZoom(17.0); mapZoomed = true }
+        map.controller.setCenter(gp)
+        map.invalidate()
+    }
+
+    // ---- Estado del GPS sobre el mapa (nunca se finge una ubicación) ----
+    private var lastFixAt = 0L
+    private val gpsHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val gpsWatch = object : Runnable {
+        override fun run() {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val lm = locationManager
+            val provider = try { lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true } catch (_: Exception) { false }
+            val perm = Build.VERSION.SDK_INT < 23 ||
+                checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val age = if (lastFixAt == 0L) Long.MAX_VALUE else now - lastFixAt
+            val msg = when {
+                !perm -> "GPS no disponible · falta permiso de ubicación"
+                !provider -> "GPS no disponible · activa la ubicación"
+                age > 5000L -> "Buscando señal GPS…"
+                else -> null
+            }
+            mapStatus.visibility = if (msg == null) View.GONE else View.VISIBLE
+            if (msg != null) {
+                mapStatus.text = msg
+                gauge.noSignal = true
+                if (age > 10000L) { carMarker?.isEnabled = false; map.invalidate() }
+            }
+            gpsHandler.postDelayed(this, 2000L)
         }
+    }
         map.invalidate()
     }
 
@@ -295,6 +319,7 @@ class MainActivity : Activity(), LocationListener {
 
         roxyChip = findViewById(R.id.roxyChip)
         roxyText = findViewById(R.id.roxyText)
+        roxyPortrait = findViewById(R.id.roxyPortrait)
         findViewById<View>(R.id.roxyPanel).apply {
             setOnClickListener { onRoxyTap() }
             setOnLongClickListener { toggleRoxy(); true }
@@ -313,6 +338,7 @@ class MainActivity : Activity(), LocationListener {
         }
         val d = resources.displayMetrics.density
         roxyChip.text = label
+        if (::roxyPortrait.isInitialized) roxyPortrait.setRoxyState(roxyState, roxyEnabled())
         roxyChip.background = GradientDrawable().apply {
             cornerRadius = 22 * d
             setColor(0xCC12181B.toInt())
@@ -515,6 +541,7 @@ class MainActivity : Activity(), LocationListener {
     // ---------------------------------------------------------------- GPS
 
     private fun startGps() {
+        gpsHandler.removeCallbacks(gpsWatch); gpsHandler.post(gpsWatch)
         // Antes de Android 6 el permiso se concede al instalar; después se pide aquí.
         if (Build.VERSION.SDK_INT >= 23 &&
             checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
@@ -533,6 +560,7 @@ class MainActivity : Activity(), LocationListener {
     }
 
     private fun stopGps() {
+        gpsHandler.removeCallbacks(gpsWatch)
         try { locationManager?.removeUpdates(this) } catch (_: Exception) {}
         lastLoc = null
     }
@@ -545,6 +573,7 @@ class MainActivity : Activity(), LocationListener {
     }
 
     override fun onLocationChanged(loc: Location) {
+        lastFixAt = android.os.SystemClock.elapsedRealtime()
         val shownKmh = CarLogic.displayKmh(loc.speed, loc.hasSpeed())
         showPositionOnMap(loc)
         gauge.noSignal = false
