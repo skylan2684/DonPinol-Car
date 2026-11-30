@@ -6,7 +6,7 @@ object ServerProblem {
 
     fun describe(e: Exception?): Described = when {
         e is RoxyHttpException && e.code == 429 ->
-            Described(false, "Hoy ya usé todas mis respuestas. Mañana seguimos.")
+            Described(false, "Por ahora no tengo respuestas disponibles. Avísale a Sol.")
         e is RoxyHttpException && e.code == 401 ->
             Described(false, "Mi conexión ya no es válida. Toca mi panel para emparejarme otra vez.")
         e is RoxyHttpException && e.code == 403 ->

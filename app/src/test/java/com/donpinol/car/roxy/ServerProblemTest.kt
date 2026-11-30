@@ -7,10 +7,10 @@ import org.junit.Test
 import java.io.IOException
 
 class ServerProblemTest {
-    @Test fun limiteDiarioNoEsSinConexion() {
-        val d = ServerProblem.describe(RoxyHttpException(429, "limite_diario"))
+    @Test fun presupuestoAgotadoNoEsSinConexion() {
+        val d = ServerProblem.describe(RoxyHttpException(429, "presupuesto"))
         assertFalse(d.offline)
-        assertEquals("Hoy ya usé todas mis respuestas. Mañana seguimos.", d.message)
+        assertEquals("Por ahora no tengo respuestas disponibles. Avísale a Sol.", d.message)
     }
     @Test fun contadorNoDisponibleDiceServidorNoListo() {
         val d = ServerProblem.describe(RoxyHttpException(503, "contador_no_disponible"))
