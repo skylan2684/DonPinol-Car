@@ -145,6 +145,8 @@ class RoxyController(
             "music" -> if (arg in MUSIC) ui.post { actions.music(arg) }
             "open" -> if (arg in APPS) ui.post { actions.open(arg) }
             "call" -> com.donpinol.car.ContactBook.sanitizeSpoken(arg).let { n -> if (n.isNotEmpty()) ui.post { actions.call(n) } }
+            "saveplace" -> com.donpinol.car.ContactBook.sanitizeSpoken(arg).let { n -> if (n.isNotEmpty()) ui.post { actions.savePlace(n) } }
+            "goto" -> com.donpinol.car.ContactBook.sanitizeSpoken(arg).let { n -> if (n.isNotEmpty()) ui.post { actions.goTo(n) } }
             "stop" -> active = false
         }
     }

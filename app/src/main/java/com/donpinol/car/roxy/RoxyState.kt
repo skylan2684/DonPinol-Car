@@ -20,4 +20,8 @@ interface RoxyActions {
     fun open(app: String)
     /** Nombre hablado de un contacto de Roxy (sin números ni símbolos). */
     fun call(name: String)
+    /** Guarda la ubicación actual con ese nombre hablado. */
+    fun savePlace(name: String)
+    /** Lleva a un lugar guardado (ruta en el mapa). */
+    fun goTo(name: String)
 }

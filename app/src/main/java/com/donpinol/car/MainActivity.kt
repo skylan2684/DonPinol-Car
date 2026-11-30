@@ -352,6 +352,71 @@ class MainActivity : Activity(), LocationListener {
         placeCall(c)
     }
 
+    // ---------------------------------------------------------------- Lugares guardados por voz
+
+    private fun places(): List<SavedPlace> = PlaceBook.parse(prefs.getString("lugares", null))
+    private fun savePlaces(list: List<SavedPlace>) { prefs.edit().putString("lugares", PlaceBook.serialize(list)).apply() }
+
+    /** Posición reciente y precisa, o null si el GPS no es de fiar ahora mismo. */
+    private fun freshLocation(): Location? {
+        val l = lastLoc ?: return null
+        val age = android.os.SystemClock.elapsedRealtime() - lastFixAt
+        return if (age <= 15000L) l else null
+    }
+
+    /** "Guárdame esta ubicación como la casa de Dania". Casa y Trabajo actualizan los botones. */
+    private fun saveHere(spoken: String) {
+        val l = freshLocation()
+        if (l == null) { routeProblem("No pude guardar «$spoken»: sin señal GPS en este momento"); return }
+        val coords = RouteLogic.coordsText(l.latitude, l.longitude)
+        when (PlaceBook.fixedPlace(spoken)) {
+            PlaceBook.Fixed.HOME -> prefs.edit().putString("addr_home", coords).apply()
+            PlaceBook.Fixed.WORK -> prefs.edit().putString("addr_work", coords).apply()
+            null -> savePlaces(PlaceBook.upsert(places(), SavedPlace(spoken, l.latitude, l.longitude)))
+        }
+        setRouteNote("Guardé «$spoken» aquí", 6000L)
+        AppLauncher.toast(this, "Guardé «$spoken» en tu ubicación actual")
+    }
+
+    /** "Llévame a la casa de Dania": ruta en el mapa a un lugar guardado. */
+    private fun goToSaved(spoken: String) {
+        when (PlaceBook.fixedPlace(spoken)) {
+            PlaceBook.Fixed.HOME -> { routeToPlace(false); return }
+            PlaceBook.Fixed.WORK -> { routeToPlace(true); return }
+            null -> {}
+        }
+        val p = PlaceBook.find(places(), spoken)
+        if (p == null) { routeProblem("No tengo guardado «$spoken». Mantén presionado Abrir mapa para ver tus lugares."); return }
+        routeToAddress(p.name, RouteLogic.coordsText(p.lat, p.lon))
+    }
+
+    private fun showPlaces() {
+        val list = places()
+        val b = AlertDialog.Builder(this)
+            .setTitle("Lugares de Roxy")
+            .setNeutralButton("Guardar aquí") { _, _ -> askPlaceName() }
+            .setNegativeButton("Cerrar", null)
+        if (list.isEmpty()) b.setMessage("Di «Roxy, guárdame esta ubicación como…» o toca «Guardar aquí» estando en el lugar.")
+        else b.setItems(list.map { it.name }.toTypedArray()) { _, i -> routeToAddress(list[i].name, RouteLogic.coordsText(list[i].lat, list[i].lon)) }
+        val dlg = b.show()
+        dlg.listView?.setOnItemLongClickListener { _, _, i, _ ->
+            AlertDialog.Builder(this).setTitle("¿Quitar «${list[i].name}»?")
+                .setPositiveButton("Quitar") { _, _ -> savePlaces(list.filterIndexed { j, _ -> j != i }); dlg.dismiss(); showPlaces() }
+                .setNegativeButton("No", null).show()
+            true
+        }
+    }
+
+    private fun askPlaceName() {
+        val input = EditText(this).apply { hint = "Nombre del lugar (casa de Dania…)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        AlertDialog.Builder(this).setTitle("Guardar este lugar").setView(input)
+            .setPositiveButton("Guardar") { _, _ ->
+                val n = ContactBook.sanitizeSpoken(input.text.toString())
+                if (n.isEmpty()) AppLauncher.toast(this, "Escribe un nombre") else saveHere(n)
+            }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
     private fun placeCall(c: Contact) {
         if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             pendingCall = c
@@ -443,7 +508,10 @@ class MainActivity : Activity(), LocationListener {
     /** Casa/Trabajo por voz: calcula el camino por calles y lo dibuja en este mismo mapa (sin abrir otra app). */
     private fun routeToPlace(work: Boolean) {
         val name = if (work) "Trabajo" else "Casa"
-        val addr = prefs.getString(if (work) "addr_work" else "addr_home", null)?.trim()
+        routeToAddress(name, prefs.getString(if (work) "addr_work" else "addr_home", null)?.trim())
+    }
+
+    private fun routeToAddress(name: String, addr: String?) {
         if (addr.isNullOrBlank()) { routeProblem("Falta la dirección de $name"); return }
         val from = lastLoc
         if (from == null) { routeProblem("Sin señal GPS todavía: no puedo trazar la ruta"); return }
@@ -577,6 +645,8 @@ class MainActivity : Activity(), LocationListener {
                 routeToPlace(place == "work")
             }
             override fun call(name: String) { callContact(name) }
+            override fun savePlace(name: String) { saveHere(name) }
+            override fun goTo(name: String) { goToSaved(name) }
             override fun music(cmd: String) {
                 val c = controller
                 when (cmd) {
@@ -744,6 +814,7 @@ class MainActivity : Activity(), LocationListener {
 
     private fun setupButtons() {
         findViewById<View>(R.id.btnOpenMap).setOnClickListener { AppLauncher.openMaps(this) }
+        findViewById<View>(R.id.btnOpenMap).setOnLongClickListener { showPlaces(); true }
         findViewById<View>(R.id.dockMaps).setOnClickListener { AppLauncher.openMaps(this) }
 
         setupPlace(R.id.btnHome, "addr_home", "Casa")
