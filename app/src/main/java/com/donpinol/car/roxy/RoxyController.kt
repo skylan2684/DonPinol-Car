@@ -44,6 +44,21 @@ class RoxyController(
         }
     }
 
+    /** Local safety warning: never calls OpenAI, never starts the microphone. Call on UI thread. */
+    fun warnLocally(text: String): Boolean {
+        if (active || exec.isShutdown) return false
+        active = true
+        exec.execute {
+            duck.request()
+            try {
+                set(RoxyState.SPEAKING)
+                ui.post { listener.onRoxyText(text) }
+                if (active) tts.speakBlocking(text)
+            } finally { finish() }
+        }
+        return true
+    }
+
     fun startConversation() {
         if (active || backend == null) return
         active = true
