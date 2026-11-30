@@ -238,7 +238,6 @@ class MainActivity : Activity(), LocationListener {
         }
         map.overlays.add(carMarker)
     }
-    }
 
     private fun showPositionOnMap(loc: Location) {
         val gp = GeoPoint(loc.latitude, loc.longitude)
@@ -274,8 +273,6 @@ class MainActivity : Activity(), LocationListener {
             }
             gpsHandler.postDelayed(this, 2000L)
         }
-    }
-        map.invalidate()
     }
 
     // ---------------------------------------------------------------- Roxy (voz)
