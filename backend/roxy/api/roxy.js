@@ -28,7 +28,7 @@ function cfg() {
     chat: process.env.OPENAI_CHAT_MODEL || 'gpt-4o-mini',
     tts: process.env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts',
     voice: process.env.OPENAI_TTS_VOICE || 'coral',
-    dailyMax: parseInt(process.env.ROXY_DAILY_MAX || '300', 10),
+    dailyMax: Number(process.env.ROXY_DAILY_MAX || '10'),
   };
 }
 
@@ -43,25 +43,21 @@ function safeEq(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-// Límite diario (hora de Nicaragua). Con SUPABASE_URL + SUPABASE_SERVICE_KEY es compartido y fiable
-// (ver README); si no, es solo por instancia y se avisa en los registros.
-const memory = { day: '', n: 0 };
+// Fail closed: never spend without a reliable shared quota.
 async function bump() {
   const day = new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10);
   const url = process.env.SUPABASE_URL, k = process.env.SUPABASE_SERVICE_KEY;
-  if (url && k) {
-    try {
-      const r = await fetch(url + '/rest/v1/rpc/roxy_bump', {
-        method: 'POST',
-        headers: { apikey: k, Authorization: 'Bearer ' + k, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p_day: day }),
-      });
-      if (r.ok) return Number(await r.json());
-    } catch (_) { /* cae al contador local */ }
-  }
-  console.warn('roxy: usando contador local (sin Supabase)');
-  if (memory.day !== day) { memory.day = day; memory.n = 0; }
-  return ++memory.n;
+  if (!url || !k) throw new Error('quota_unavailable');
+  const r = await fetch(url + '/rest/v1/rpc/roxy_bump', {
+    method: 'POST',
+    headers: { apikey: k, Authorization: 'Bearer ' + k, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_day: day }),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!r.ok) throw new Error('quota_unavailable');
+  const n = await r.json();
+  if (!Number.isSafeInteger(n) || n < 1) throw new Error('quota_unavailable');
+  return n;
 }
 
 async function openai(path, init, ms) {
@@ -131,7 +127,12 @@ module.exports = async function handler(req, res) {
   }
   if (body.mode === 'speak' && (typeof body.text !== 'string' || !body.text.trim())) return send(res, 400, { error: 'texto' });
 
-  if ((await bump()) > c.dailyMax) return send(res, 429, { error: 'limite_diario' });
+  if (!Number.isSafeInteger(c.dailyMax) || c.dailyMax < 1 || c.dailyMax > 30)
+    return send(res, 503, { error: 'limite_invalido' });
+  let used;
+  try { used = await bump(); }
+  catch (_) { return send(res, 503, { error: 'contador_no_disponible' }); }
+  if (used > c.dailyMax) return send(res, 429, { error: 'limite_diario' });
 
   try {
     if (body.mode === 'speak') return send(res, 200, { audio_b64: await speech(c, body.text) });
