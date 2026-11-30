@@ -68,7 +68,7 @@
                 <TextView android:id="@+id/roxyText" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="18" android:layout_marginTop="3dp" android:gravity="center" android:maxLines="2" android:ellipsize="end" android:text="Toca el micrófono para hablar" android:textColor="#D5EDEA" android:textSize="14sp" android:textStyle="italic"/>
                 <com.donpinol.car.RoxyWaveView android:id="@+id/roxyWave" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="14"/>
                 <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="24" android:layout_marginTop="2dp">
-                    <ImageButton android:id="@+id/roxyMic" android:layout_width="54dp" android:layout_height="54dp" android:layout_gravity="center" android:background="@drawable/roxy_mic" android:contentDescription="Hablar con Roxy" android:padding="13dp" android:src="@drawable/ic_mic" android:tint="#F3F8FF" android:scaleType="fitCenter"/>
+                    <ImageButton android:id="@+id/roxyMic" android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:maxHeight="54dp" android:layout_gravity="center" android:background="@drawable/roxy_mic" android:contentDescription="Hablar con Roxy" android:padding="10dp" android:src="@drawable/ic_mic" android:tint="#F3F8FF" android:scaleType="fitCenter"/>
                 </FrameLayout>
             </LinearLayout>
             <LinearLayout android:id="@+id/musicCard" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="41" android:background="@drawable/future_panel" android:orientation="vertical" android:padding="10dp">
