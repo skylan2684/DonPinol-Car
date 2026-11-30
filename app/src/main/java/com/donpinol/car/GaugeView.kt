@@ -31,7 +31,7 @@ class GaugeView @JvmOverloads constructor(
         typeface = Typeface.create("sans-serif-black", Typeface.BOLD_ITALIC)
     }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#91B8D0")
+        color = Color.parseColor("#9DB5B3")
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif-medium", Typeface.ITALIC)
     }
@@ -81,10 +81,10 @@ class GaugeView @JvmOverloads constructor(
         val cx = w * .5f
         val cy = h * .65f
         rect.set(cx-r, cy-r, cx+r, cy+r)
-        stroke("#0C3E59", r*.034f)
+        stroke("#1B3F3C", r*.034f)
         canvas.drawArc(rect, start-6f, sweep+12f, false, p)
         rect.inset(r*.075f, r*.075f)
-        stroke("#183446", r*.085f)
+        stroke("#222C2E", r*.085f)
         canvas.drawArc(rect, start, sweep, false, p)
         stroke("#805826", r*.085f)
         canvas.drawArc(rect, start+sweep*.82f, sweep*.18f, false, p)
@@ -92,9 +92,9 @@ class GaugeView @JvmOverloads constructor(
         val amount = if (noSignal) 0f else (shown/maxSpeed).coerceIn(0f,1f)
         if (amount > 0f) {
             val active = sweep*amount
-            stroke("#164E71", r*.14f)
+            stroke("#1A5A55", r*.14f)
             canvas.drawArc(rect, start, active, false, p)
-            stroke("#00D5FF", r*.09f)
+            stroke("#2FE0D0", r*.09f)
             canvas.drawArc(rect, start, min(active,sweep*.82f), false, p)
             if (active>sweep*.82f) {
                 stroke("#FF9B32", r*.09f)

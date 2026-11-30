@@ -93,6 +93,7 @@ class MainActivity : Activity(), LocationListener {
     // Roxy (voz)
     private lateinit var roxy: RoxyController
     private lateinit var roxyChip: TextView
+    private lateinit var roxyText: TextView
     private var roxyState = RoxyState.REST
     @Volatile private var lastWeather: Greeting.Weather? = null
 
@@ -211,9 +212,9 @@ class MainActivity : Activity(), LocationListener {
             0f, 0f, -1f, 0f, 255f,
             0f, 0f, 0f, 1f, 0f))
         m.postConcat(ColorMatrix(floatArrayOf(
-            0.55f, 0f, 0f, 0f, 0f,
-            0f, 0.85f, 0f, 0f, 0f,
-            0f, 0f, 1f, 0f, 0f,
+            0.30f, 0f, 0f, 0f, 0f,
+            0f, 0.80f, 0f, 0f, 0f,
+            0f, 0f, 0.78f, 0f, 0f,
             0f, 0f, 0f, 1f, 0f)))
         map.overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(m))
 
@@ -263,6 +264,8 @@ class MainActivity : Activity(), LocationListener {
         val backend = if (BuildConfig.ROXY_URL.isNotBlank()) RoxyBackend(BuildConfig.ROXY_URL, BuildConfig.ROXY_KEY) else null
         roxy = RoxyController(this, backend, object : RoxyListener {
             override fun onState(state: RoxyState) { roxyState = state; renderRoxyChip() }
+            override fun onUserText(text: String) { runOnUiThread { roxyText.text = "Tú: $text" } }
+            override fun onRoxyText(text: String) { runOnUiThread { roxyText.text = text } }
         }, object : RoxyActions {
             override fun navigate(place: String) {
                 val work = place == "work"
@@ -289,27 +292,18 @@ class MainActivity : Activity(), LocationListener {
             }
         }, { roxyContext() })
 
-        // Botón provisional de Roxy; el avatar de Sol lo reemplaza usando RoxyListener.onState.
-        val d = resources.displayMetrics.density
-        roxyChip = TextView(this).apply {
-            textSize = 14f
-            setTextColor(0xFFF3F8FF.toInt())
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding((16 * d).toInt(), (8 * d).toInt(), (16 * d).toInt(), (8 * d).toInt())
-            isClickable = true
+        roxyChip = findViewById(R.id.roxyChip)
+        roxyText = findViewById(R.id.roxyText)
+        findViewById<View>(R.id.roxyPanel).apply {
             setOnClickListener { onRoxyTap() }
             setOnLongClickListener { toggleRoxy(); true }
         }
-        addContentView(roxyChip, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = (12 * d).toInt() })
         renderRoxyChip()
     }
 
     private fun renderRoxyChip() {
         val (label, color) = if (!roxyEnabled()) "Roxy · apagada" to 0xFF5B7285.toInt() else when (roxyState) {
-            RoxyState.REST -> "Roxy" to 0xFF00D5FF.toInt()
+            RoxyState.REST -> "Roxy" to 0xFF2FE0D0.toInt()
             RoxyState.LISTENING -> "Roxy · te escucho" to 0xFF2BE38A.toInt()
             RoxyState.THINKING -> "Roxy · pensando…" to 0xFFFFC857.toInt()
             RoxyState.SPEAKING -> "Roxy · hablando" to 0xFFFF9B32.toInt()
@@ -320,7 +314,7 @@ class MainActivity : Activity(), LocationListener {
         roxyChip.text = label
         roxyChip.background = GradientDrawable().apply {
             cornerRadius = 22 * d
-            setColor(0xCC071827.toInt())
+            setColor(0xCC12181B.toInt())
             setStroke((2 * d).toInt(), color)
         }
     }
