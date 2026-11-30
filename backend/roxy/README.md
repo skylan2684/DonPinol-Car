@@ -8,14 +8,13 @@ le pide la respuesta a la IA y devuelve la voz de Roxy. **La llave de OpenAI viv
 2. Poner estas variables de entorno (valores reales solo en Vercel, nunca en GitHub ni en el Buzón):
    - `OPENAI_API_KEY`: la llave de un proyecto de OpenAI **con límite de gasto mensual** (ver abajo).
    - `ROXY_APP_KEY`: una clave larga inventada, la misma que lleva la radio.
-3. (Recomendado) Crear en Supabase el contador diario y poner `SUPABASE_URL` y `SUPABASE_SERVICE_KEY`.
+3. (Obligatorio) Crear en Supabase el contador diario y poner `SUPABASE_URL` y `SUPABASE_SERVICE_KEY`.
 4. Anotar la dirección final (`https://…/api/roxy`) y guardarla en los secretos de GitHub de DonPinol-Car como
    `ROXY_URL`, y `ROXY_APP_KEY` como `ROXY_KEY`. La APK se compila con ellos.
 
 ## Límites de gasto (de más fuerte a más débil)
-1. **Límite mensual en OpenAI** (Settings → Limits del proyecto): es el tope real; al llegar, OpenAI rechaza todo.
-2. `ROXY_DAILY_MAX` (300 por defecto): el servidor deja de llamar a OpenAI después de ese número de peticiones al día
-   (hora de Nicaragua). Es fiable solo con el contador de Supabase.
+1. **Límite mensual en OpenAI** (Settings → Limits del proyecto): activar la opción de límite estricto (Enforce a hard limit), no solo alertas. Puede haber un pequeño desfase de facturación.
+2. `ROXY_DAILY_MAX` (10 por defecto, rango 1–30): se aplica antes de llamar a OpenAI, con contador compartido obligatorio en Supabase. Si el contador no está disponible, se rechaza la solicitud sin gasto. Este límite de peticiones no equivale a un límite monetario.
 3. Tamaños: audio máximo ~23 s, respuesta máxima 200 tokens, historial máximo 12 mensajes, texto de voz máximo 600 letras.
 
 ## Contador diario en Supabase (SQL)
