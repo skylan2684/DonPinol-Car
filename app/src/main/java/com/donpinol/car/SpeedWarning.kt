@@ -43,16 +43,23 @@ class SpeedWarning {
     }
 
     companion object {
+        // Roxy: copiloto amiga, cálida y con chispa. Cada frase dice la velocidad real y pide mantenerla estable.
         private val MID = listOf<(Int) -> String>(
-            { n -> "Vamos muy rápido, Pinol: $n kilómetros por hora. Mantengamos la velocidad estable." },
-            { n -> "Ojo, vamos a $n kilómetros por hora. Dejémosla estable y tranquila." },
-            { n -> "Vamos a $n por hora. Mantenela estable, que así llegamos mejor." }
+            { n -> "Pinol, vamos muy rápido: $n por hora. Bajemos el ánimo y mantengamos la velocidad estable, que el viaje es para disfrutarlo." },
+            { n -> "Ey, mi piloto, $n kilómetros por hora. Dejémosla estable, sin subir ni bajar. Yo te acompaño y voy mirando contigo." },
+            { n -> "Vamos a $n por hora, buen ritmo. Ahora mantenela estable y las manos firmes, que yo también quiero llegar." },
+            { n -> "Pinol, $n por hora. Rápido sí vamos; ahora mantengamos ese ritmo parejito, sin acelerones." },
+            { n -> "Mirá, vamos a $n. El truco es mantenerla estable: ni acelerón ni frenazo, y llegamos fresquitos." },
+            { n -> "Ojo, copiloto: $n kilómetros por hora. Vamos muy rápido. Dejémosla estable y respiremos tranquilos." }
         )
+        // Más de 100: broma de "modo turbo" que termina invitando a entrar en razón.
         private val TURBO = listOf(
-            "Activando modo turbo... ¡es broma, Pinol! Bajale, que llegar bien es mejor que llegar primero.",
-            "Modo turbo en tres, dos... cancelado. Este carro y yo queremos llegar enteros.",
-            "¡Alerta! Turbo encendido. Ya, ya, es chiste: el turbo solo sirve en las películas. Bajale y llegamos tranquilos.",
-            "Modo turbo activado... y desactivado por tu bien. Suave, piloto, que nadie nos espera con cronómetro."
+            "¡Alerta, alerta! Activando modo turbo... Ay, no, Pinol, qué turbo ni qué nada. Bajale, que a mí me gusta llegar completica y contigo entero.",
+            "Modo turbo en tres, dos, uno... ¡cancelado por tu copiloto! Bajale un poquito, mi piloto, que este carro no tiene alas y yo tampoco.",
+            "¿Activando modo turbo, Pinol? Eso solo existe en las películas. Acá hay un carro, una pantalla y una Roxy que quiere verte llegar bien. Bajale.",
+            "¡Uy, uy, uy! Se encendió el turbo... y lo apagué yo, no te asustés. Suave, piloto, que nadie nos persigue y lo importante es llegar.",
+            "Detecté modo turbo. Recomendación de tu copiloto favorita: bajale dos rayitas y llegamos a tiempo, de una pieza y de buen humor.",
+            "Activando modo turbo... ¡mentiras! Soy yo, Roxy, haciéndote entrar en razón. Bajale, que los reflejos son tuyos y yo no puedo frenar por vos."
         )
         private fun midText(i: Int, kmh: Int) = MID[i % MID.size](kmh)
     }
