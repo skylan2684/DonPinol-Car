@@ -61,10 +61,10 @@ class HeadingTracker {
     }
 
     /** Rumbo suavizado en grados [0, 360), o null si nunca hubo uno valido. */
-    var heading: Float? = null
+    @Volatile var heading: Float? = null
         private set
-    private var lastValidAtMs = 0L
-    private var hasValid = false
+    @Volatile private var lastValidAtMs = 0L
+    @Volatile private var hasValid = false
 
     /** Procesa una lectura. Devuelve true si el rumbo cambio. */
     fun update(hasBearing: Boolean, bearing: Float, speedKmh: Float, accuracyM: Float?, bearingErrorDeg: Float?, nowMs: Long): Boolean {

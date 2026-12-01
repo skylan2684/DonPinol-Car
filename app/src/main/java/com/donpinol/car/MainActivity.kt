@@ -47,6 +47,10 @@ import com.donpinol.car.roxy.Greeting
 import com.donpinol.car.roxy.RoxyActions
 import com.donpinol.car.roxy.PairingClient
 import com.donpinol.car.roxy.PairingRules
+import com.donpinol.car.roxy.GpsContext
+import com.donpinol.car.roxy.GpsFix
+import com.donpinol.car.roxy.NominatimClient
+import com.donpinol.car.roxy.ReverseGeocoder
 import com.donpinol.car.roxy.RoxyBackend
 import com.donpinol.car.roxy.TokenStore
 import com.donpinol.car.roxy.RoxyController
@@ -95,6 +99,12 @@ class MainActivity : Activity(), LocationListener {
     private var arrowIcon: android.graphics.drawable.Drawable? = null
     private var dotIcon: android.graphics.drawable.Drawable? = null
     private val headingTracker = HeadingTracker()
+    /** Solo la ultima lectura de GPS (sin historial); Roxy la lee desde otro hilo. */
+    @Volatile private var lastFix: GpsFix? = null
+    private val geocoder = ReverseGeocoder(
+        { la, lo -> NominatimClient.fetch(la, lo, "DonPinolCar/" + BuildConfig.VERSION_NAME + " (launcher de radio; Roxy)") },
+        { android.os.SystemClock.elapsedRealtime() }
+    )
     private var shownHeading: Float? = null      // rumbo con el que esta girado el mapa
     private var headingAnim: android.animation.ValueAnimator? = null
     private lateinit var mapStatus: TextView
@@ -815,20 +825,24 @@ class MainActivity : Activity(), LocationListener {
         }.start()
     }
 
-    private fun knownLocation(): Pair<Double, Double> {
+    /** Posicion reciente (menos de 10 min) o null. Nunca se inventa una ciudad por defecto. */
+    private fun knownLocation(): Pair<Double, Double>? {
+        val maxAgeMs = 10 * 60_000L
+        lastFix?.let { if (android.os.SystemClock.elapsedRealtime() - it.atElapsedMs <= maxAgeMs) return Pair(it.lat, it.lon) }
         try {
             val lm = locationManager ?: getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             val l = lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            if (l != null) return Pair(l.latitude, l.longitude)
+            if (l != null && (android.os.SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000L <= maxAgeMs)
+                return Pair(l.latitude, l.longitude)
         } catch (_: Exception) {}
-        return Pair(12.4379, -86.8780) // León, Nicaragua, si aún no hay GPS
+        return null
     }
 
     /** Clima de los últimos 20 minutos, o uno nuevo. Se llama fuera del hilo principal. */
     private fun weatherNow(): Greeting.Weather? {
         val cached = lastWeather
         if (cached != null && System.currentTimeMillis() - cached.fetchedAtMillis < 20 * 60 * 1000) return cached
-        val loc = knownLocation()
+        val loc = knownLocation() ?: return null   // sin posicion reciente no hay clima (no se usa otra ciudad)
         val fresh = WeatherClient.fetch(loc.first, loc.second)
         if (fresh != null) {
             lastWeather = fresh
@@ -851,6 +865,23 @@ class MainActivity : Activity(), LocationListener {
             w.rainChancePct?.let { o.put("probabilidad_lluvia_hoy_pct", it) }
             o.put("clima_consultado_hace_min", (System.currentTimeMillis() - w.fetchedAtMillis) / 60000)
         }
+        o.put("ubicacion_gps", gpsContext())
+        return o
+    }
+
+    /** Lo que Roxy sabe de la posicion ahora (estado, hora de fijacion, precision, rumbo, velocidad, calle). */
+    private fun gpsContext(): JSONObject {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val fix = lastFix
+        val perm = Build.VERSION.SDK_INT < 23 ||
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val provider = try { locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true } catch (_: Exception) { false }
+        // Direccion solo si la lectura es fresca y precisa; consulta bajo demanda con cache (no por cada fijacion).
+        val place = if (fix != null && perm && provider && now - fix.atElapsedMs <= GpsContext.FRESH_MS &&
+            (fix.accuracyM ?: Float.MAX_VALUE) <= GpsContext.OK_ACCURACY_M) geocoder.lookup(fix.lat, fix.lon) else null
+        val m = GpsContext.fields(fix, perm, provider, headingTracker.heading, headingTracker.state(now), place, now)
+        val o = JSONObject()
+        for ((k, v) in m) o.put(k, v)
         return o
     }
 
@@ -1024,6 +1055,8 @@ class MainActivity : Activity(), LocationListener {
         headingTracker.update(loc.hasBearing(), loc.bearing, if (loc.hasSpeed()) loc.speed * 3.6f else 0f,
             if (loc.hasAccuracy()) loc.accuracy else null, bearingErr, android.os.SystemClock.elapsedRealtime())
         applyHeading(headingTracker.heading)
+        lastFix = GpsFix(loc.latitude, loc.longitude, if (loc.hasAccuracy()) loc.accuracy else null,
+            if (loc.hasSpeed()) loc.speed * 3.6f else null, android.os.SystemClock.elapsedRealtime(), System.currentTimeMillis())
         showPositionOnMap(loc)
         gauge.noSignal = false
         gauge.setSpeed(shownKmh)
