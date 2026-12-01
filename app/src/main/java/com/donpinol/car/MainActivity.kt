@@ -92,6 +92,11 @@ class MainActivity : Activity(), LocationListener {
     // Mapa
     private lateinit var map: MapView
     private var carMarker: Marker? = null
+    private var arrowIcon: android.graphics.drawable.Drawable? = null
+    private var dotIcon: android.graphics.drawable.Drawable? = null
+    private val headingTracker = HeadingTracker()
+    private var shownHeading: Float? = null      // rumbo con el que esta girado el mapa
+    private var headingAnim: android.animation.ValueAnimator? = null
     private lateinit var mapStatus: TextView
     private var mapZoomed = false
 
@@ -151,6 +156,7 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        headingAnim?.cancel()
         roxy.release()
         map.onDetach()
     }
@@ -256,13 +262,44 @@ class MainActivity : Activity(), LocationListener {
             setStroke((2 * d).toInt(), 0xFFFFFFFF.toInt())
             setSize((20 * d).toInt(), (20 * d).toInt())
         }
+        dotIcon = dot
+        arrowIcon = HeadingArrowDrawable((38 * d).toInt(), resources.getColor(R.color.orange), 2 * d)
         carMarker = Marker(map).apply {
-            icon = dot
+            icon = dot   // hasta tener un rumbo valido no se finge una direccion
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            setFlat(false)   // el icono no gira con el mapa: la flecha siempre apunta arriba en pantalla
             setInfoWindow(null)
             isEnabled = false
         }
         map.overlays.add(carMarker)
+    }
+
+    /**
+     * Mapa orientado segun el rumbo (heading-up). La flecha apunta arriba en pantalla, asi que no hay
+     * doble rotacion. Sin rumbo valido el mapa queda con el norte arriba y se muestra el punto, no la flecha.
+     */
+    private fun applyHeading(target: Float?) {
+        if (target == null) {
+            carMarker?.icon = dotIcon
+            return
+        }
+        carMarker?.icon = arrowIcon
+        val from = shownHeading
+        if (from == null) { setMapHeading(target); return }
+        val delta = HeadingLogic.delta(from, target)
+        if (kotlin.math.abs(delta) < 0.5f) return
+        headingAnim?.cancel()
+        headingAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 600L
+            addUpdateListener { setMapHeading(HeadingLogic.normalize(from + delta * it.animatedFraction)) }
+            start()
+        }
+    }
+
+    private fun setMapHeading(deg: Float) {
+        shownHeading = deg
+        map.mapOrientation = -deg
+        map.invalidate()
     }
 
     private val brightNames = arrayOf("Oscuro", "Medio", "Claro", "Máximo")
@@ -319,7 +356,14 @@ class MainActivity : Activity(), LocationListener {
                 else -> null
             }
             val note = routeNote
-            mapStatus.visibility = if (msg == null && note == null) View.GONE else View.VISIBLE
+            // Con GPS fresco pero sin rumbo valido todavia: se dice, no se inventa una direccion.
+            val noHeading = msg == null && note == null &&
+                headingTracker.state(now) == HeadingTracker.State.NONE
+            mapStatus.visibility = if (msg == null && note == null && !noHeading) View.GONE else View.VISIBLE
+            if (noHeading) {
+                mapStatus.text = "Sin rumbo todavía · el mapa queda con el norte arriba"
+                mapStatus.setTextColor(0xFFFFC857.toInt())
+            }
             if (msg != null) {
                 mapStatus.text = msg
                 mapStatus.setTextColor(0xFFFFC857.toInt())
@@ -975,6 +1019,11 @@ class MainActivity : Activity(), LocationListener {
     override fun onLocationChanged(loc: Location) {
         lastFixAt = android.os.SystemClock.elapsedRealtime()
         val shownKmh = CarLogic.displayKmh(loc.speed, loc.hasSpeed())
+        val bearingErr: Float? = if (Build.VERSION.SDK_INT >= 26 && loc.hasBearingAccuracy()) loc.bearingAccuracyDegrees else null
+        // Rumbo solo si el carro avanza y la lectura es fiable; si no, se conserva el ultimo valido.
+        headingTracker.update(loc.hasBearing(), loc.bearing, if (loc.hasSpeed()) loc.speed * 3.6f else 0f,
+            if (loc.hasAccuracy()) loc.accuracy else null, bearingErr, android.os.SystemClock.elapsedRealtime())
+        applyHeading(headingTracker.heading)
         showPositionOnMap(loc)
         gauge.noSignal = false
         gauge.setSpeed(shownKmh)
