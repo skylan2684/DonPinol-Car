@@ -109,4 +109,18 @@ class RouteLogicTest {
         t.update(120.0, 8f, 101_000L); t.update(120.0, 8f, 102_000L)
         assertFalse(t.update(120.0, 8f, 103_000L)) // aún dentro del tiempo de espera
     }
+    @Test fun leeLasManiobrasDeOsrm() {
+        val ok = """{"code":"Ok","routes":[{"distance":900.0,"duration":120.0,"geometry":{"type":"LineString","coordinates":[[-86.0,12.0],[-86.0,12.008]]},"legs":[{"steps":[
+            {"distance":500.0,"name":"Calle A","maneuver":{"type":"depart","location":[-86.0,12.0]}},
+            {"distance":400.0,"name":"Calle B","maneuver":{"type":"turn","modifier":"right","location":[-86.0,12.0045]}},
+            {"distance":0.0,"name":"","maneuver":{"type":"roundabout","exit":2,"location":[-86.0,12.008]}}]}]}]}"""
+        val r = RouteLogic.parseRoute(ok)!!
+        assertEquals(3, r.steps.size)
+        assertEquals("turn", r.steps[1].type); assertEquals("right", r.steps[1].modifier); assertEquals("Calle B", r.steps[1].name)
+        assertEquals(12.0045, r.steps[1].lat, 1e-9); assertEquals(-86.0, r.steps[1].lon, 1e-9)
+        assertEquals(2, r.steps[2].exit); assertNull(r.steps[0].modifier)
+    }
+    @Test fun laUrlDeRutaPideManiobras() {
+        assertTrue(RouteLogic.routeUrl(12.0, -86.0, 12.1, -86.1).contains("steps=true"))
+    }
 }

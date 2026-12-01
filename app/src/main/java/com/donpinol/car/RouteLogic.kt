@@ -8,7 +8,10 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 
-class RouteResult(val points: List<Pair<Double, Double>>, val meters: Double, val seconds: Double)
+/** Una maniobra de la ruta (OSRM): tipo, modificador, calle, metros del tramo que empieza ahi y punto de la maniobra. */
+class NavStep(val type: String, val modifier: String?, val name: String, val meters: Double, val lat: Double, val lon: Double, val exit: Int?)
+
+class RouteResult(val points: List<Pair<Double, Double>>, val meters: Double, val seconds: Double, val steps: List<NavStep> = emptyList())
 
 class RouteException(val kind: Kind) : Exception("Ruta: $kind") {
     enum class Kind { ADDRESS_NOT_FOUND, NO_ROUTE, OFFLINE, SERVER }
@@ -54,9 +57,26 @@ object RouteLogic {
                 val p = c.getJSONArray(i)
                 pts.add(p.getDouble(1) to p.getDouble(0))
             }
-            if (pts.size < 2) null else RouteResult(pts, r.optDouble("distance", 0.0), r.optDouble("duration", 0.0))
+            if (pts.size < 2) null else RouteResult(pts, r.optDouble("distance", 0.0), r.optDouble("duration", 0.0), parseSteps(r))
         }
     } catch (_: Exception) { null }
+
+    /** Maniobras de la ruta (legs[].steps[]), en orden. Vacio si la respuesta no las trae. */
+    private fun parseSteps(route: JSONObject): List<NavStep> = try {
+        val out = ArrayList<NavStep>()
+        val legs = route.optJSONArray("legs")
+        if (legs != null) for (i in 0 until legs.length()) {
+            val steps = legs.getJSONObject(i).optJSONArray("steps") ?: continue
+            for (j in 0 until steps.length()) {
+                val st = steps.getJSONObject(j)
+                val m = st.getJSONObject("maneuver")
+                val loc = m.getJSONArray("location")
+                out.add(NavStep(m.optString("type"), m.optString("modifier").ifEmpty { null }, st.optString("name"),
+                    st.optDouble("distance", 0.0), loc.getDouble(1), loc.getDouble(0), if (m.has("exit")) m.optInt("exit") else null))
+            }
+        }
+        out
+    } catch (_: Exception) { emptyList() }
 
     /** "4.2 km · 9 min", "850 m · 2 min", "35 km · 1 h 5 min". */
     fun summary(meters: Double, seconds: Double): String {
@@ -99,7 +119,7 @@ object RouteLogic {
     }
 
     fun routeUrl(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double): String =
-        String.format(Locale.US, "https://router.project-osrm.org/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson", fromLon, fromLat, toLon, toLat)
+        String.format(Locale.US, "https://router.project-osrm.org/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson&steps=true", fromLon, fromLat, toLon, toLat)
 
     fun messageFor(e: RouteException): String = when (e.kind) {
         RouteException.Kind.ADDRESS_NOT_FOUND -> "No encontré esa dirección en el mapa. Mantén presionado el botón y guarda «Mi ubicación aquí»."

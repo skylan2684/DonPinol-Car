@@ -543,6 +543,9 @@ class MainActivity : Activity(), LocationListener {
     private var routeSeq = 0
     private var routePts: List<Pair<Double, Double>> = emptyList()
     private val offRoute = OffRouteTracker()
+    private var routeResult: RouteResult? = null
+    private var navAlongM = 0.0
+    private val navVoice = NavVoice()
     private var rerouting = false
     private val routeExec = java.util.concurrent.Executors.newSingleThreadExecutor()
 
@@ -622,6 +625,7 @@ class MainActivity : Activity(), LocationListener {
         map.overlays.add(at, line)
         map.overlays.add(at + 1, marker)
         routeLine = line; destMarker = marker; routeDest = dest; routeName = name; routePts = r.points
+        routeResult = r; navAlongM = 0.0; navVoice.reset()
         offRoute.reset(android.os.SystemClock.elapsedRealtime())
         if (zoomToRoute) {
             following = false
@@ -630,6 +634,21 @@ class MainActivity : Activity(), LocationListener {
         }
         map.invalidate()
         setRouteNote("$name · ${RouteLogic.summary(r.meters, r.seconds)}  ✕")
+        lastFix?.let { updateNavigation(it.lat, it.lon) }
+    }
+
+    /**
+     * Siguiente maniobra, distancia restante y hora de llegada ESTIMADA (velocidad media de la ruta; sin tráfico
+     * en tiempo real), y avisos de voz locales (sin OpenAI) a ~300 m y ~60 m de cada maniobra.
+     */
+    private fun updateNavigation(lat: Double, lon: Double) {
+        val r = routeResult ?: return
+        val p = NavGuide.progress(lat, lon, r, navAlongM) ?: return
+        navAlongM = NavGuide.alongMeters(lat, lon, r, navAlongM)
+        val eta = SimpleDateFormat("h:mm a", Locale("es")).format(Date(System.currentTimeMillis() + (p.remainingS * 1000).toLong()))
+        setRouteNote("➤ ${p.nextText} · ${NavGuide.distanceText(p.metersToManeuver)}\n" +
+            "$routeName · ${RouteLogic.summary(p.remainingM, p.remainingS)} · llegada ~$eta  ✕")
+        if (roxyEnabled()) navVoice.next(p.stepIndex, p.metersToManeuver, p.nextText, p.stepIndex >= r.steps.size - 2)?.let { roxy.warnLocally(it) }
     }
 
     /** Te saliste del camino: se calcula uno nuevo desde donde estás hasta el mismo destino (el mapa no se mueve). */
@@ -671,6 +690,7 @@ class MainActivity : Activity(), LocationListener {
         rerouting = false
         removeRouteOverlays()
         routeDest = null
+        routeResult = null; navAlongM = 0.0; navVoice.reset()
         setRouteNote(null)
         map.invalidate()
     }
@@ -948,7 +968,8 @@ class MainActivity : Activity(), LocationListener {
         val v = findViewById<View>(id)
         v.setOnClickListener {
             val addr = prefs.getString(key, null)
-            if (addr.isNullOrBlank()) editPlace(key, name) else AppLauncher.navigateTo(this, addr)
+            // La ruta se calcula y se dibuja en este mismo mapa; no se abre Google Maps ni otra app.
+            if (addr.isNullOrBlank()) editPlace(key, name) else routeToPlace(key == "addr_work")
         }
         v.setOnLongClickListener { editPlace(key, name); true }
     }
@@ -1082,7 +1103,9 @@ class MainActivity : Activity(), LocationListener {
                 val n = routeName
                 clearRoute()
                 AppLauncher.toast(this, "Llegaste a $n")
+                if (roxyEnabled()) roxy.warnLocally("Llegaste a $n")
             } else if (!rerouting && routePts.isNotEmpty()) {
+                if (loc.accuracy < CarLogic.MAX_ACCURACY_M) updateNavigation(loc.latitude, loc.longitude)
                 val away = RouteLogic.distanceToRoute(loc.latitude, loc.longitude, routePts)
                 if (offRoute.update(away, loc.accuracy, android.os.SystemClock.elapsedRealtime())) rerouteFrom(loc)
             }
