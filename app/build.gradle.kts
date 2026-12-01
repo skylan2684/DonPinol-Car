@@ -13,6 +13,9 @@ android {
         targetSdk = 34
         versionCode = (System.getenv("DP_VERSION") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0." + (System.getenv("DP_VERSION") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        // Servidor de Roxy (no es secreto; la llave de OpenAI vive solo en el servidor).
+        // Direccion publica por defecto; sin clave en la APK: cada radio se empareja con un codigo de un solo uso.
+        buildConfigField("String", "ROXY_URL", "\"" + (System.getenv("ROXY_URL")?.takeIf { it.isNotBlank() } ?: "https://roxy-donpinol-car.vercel.app/api/roxy") + "\"")
     }
 
     buildFeatures {
@@ -55,4 +58,5 @@ dependencies {
     implementation("org.osmdroid:osmdroid-android:6.1.18")
     // Solo para las pruebas automáticas; no va dentro de la APK.
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
