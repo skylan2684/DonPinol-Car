@@ -58,7 +58,7 @@ class RouteLogicTest {
         assertTrue(g.contains("q=Barrio+San+Felipe%2C+Le%C3%B3n"))
         assertTrue(g.contains("&viewbox=-87.8780,13.4379,-85.8780,11.4379"))
         assertFalse(RouteLogic.geocodeUrl("casa", null, null).contains("viewbox"))
-        assertEquals("https://router.project-osrm.org/route/v1/driving/-86.878000,12.437900;-86.870000,12.440000?overview=full&geometries=geojson",
+        assertEquals("https://router.project-osrm.org/route/v1/driving/-86.878000,12.437900;-86.870000,12.440000?overview=full&geometries=geojson&steps=true",
             RouteLogic.routeUrl(12.4379, -86.878, 12.44, -86.87))
     }
 
