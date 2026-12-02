@@ -3,6 +3,7 @@ package com.donpinol.car.roxy
 import android.content.Context
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.audiofx.LoudnessEnhancer
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -17,6 +18,7 @@ class Player(private val ctx: Context) {
         val f = File.createTempFile("roxy", ".mp3", ctx.cacheDir)
         val l = CountDownLatch(1)
         val p = MediaPlayer()
+        var boost: LoudnessEnhancer? = null
         return try {
             f.writeBytes(bytes)
             latch = l
@@ -26,6 +28,9 @@ class Player(private val ctx: Context) {
             p.setOnCompletionListener { l.countDown() }
             p.setOnErrorListener { _, _, _ -> l.countDown(); true }
             p.prepare()
+            p.setVolume(1f, 1f)
+            // Más volumen que el normal (+12 dB aprox.) para que se oiga sobre el ruido del carro.
+            boost = try { LoudnessEnhancer(p.audioSessionId).apply { setTargetGain(GAIN_MB); enabled = true } } catch (_: Exception) { null }
             p.start()
             l.await(120, TimeUnit.SECONDS)
             true
@@ -33,6 +38,7 @@ class Player(private val ctx: Context) {
             false
         } finally {
             mp = null
+            try { boost?.release() } catch (_: Exception) {}
             try { p.release() } catch (_: Exception) {}
             f.delete()
         }
@@ -43,4 +49,6 @@ class Player(private val ctx: Context) {
         try { mp?.stop() } catch (_: Exception) {}
         latch?.countDown()
     }
+
+    private companion object { const val GAIN_MB = 1200 }
 }

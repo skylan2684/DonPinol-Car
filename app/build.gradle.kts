@@ -56,6 +56,8 @@ android {
 dependencies {
     // Mapa real (OpenStreetMap): gratis, abierto, sin llaves ni cuenta.
     implementation("org.osmdroid:osmdroid-android:6.1.18")
+    // WebSocket para la prueba directa con OpenAI en tiempo real.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Solo para las pruebas automáticas; no va dentro de la APK.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

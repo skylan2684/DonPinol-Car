@@ -10,10 +10,12 @@ import android.os.Build
 class AudioDucker(ctx: Context) {
     private val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var request: AudioFocusRequest? = null
+    private var savedVol = -1
     private val listener = AudioManager.OnAudioFocusChangeListener { }
 
     @Suppress("DEPRECATION")
     fun request() {
+        raiseVolume()
         try {
             if (Build.VERSION.SDK_INT >= 26) {
                 val r = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
@@ -32,10 +34,27 @@ class AudioDucker(ctx: Context) {
 
     @Suppress("DEPRECATION")
     fun abandon() {
+        restoreVolume()
         try {
             if (Build.VERSION.SDK_INT >= 26) request?.let { am.abandonAudioFocusRequest(it) }
             else am.abandonAudioFocus(listener)
         } catch (_: Exception) {}
         request = null
+    }
+
+    /** Sube el volumen general al 80 % como mínimo mientras Roxy habla, y lo devuelve al terminar. */
+    private fun raiseVolume() {
+        try {
+            if (savedVol >= 0) return
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val want = (max * 0.8).toInt()
+            if (cur < want) { savedVol = cur; am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0) }
+        } catch (_: Exception) {}
+    }
+
+    private fun restoreVolume() {
+        try { if (savedVol >= 0) am.setStreamVolume(AudioManager.STREAM_MUSIC, savedVol, 0) } catch (_: Exception) {}
+        savedVol = -1
     }
 }

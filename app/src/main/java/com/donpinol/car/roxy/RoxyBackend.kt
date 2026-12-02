@@ -24,6 +24,16 @@ class RoxyBackend(
 
     class Turn(val user: String, val reply: String, val action: String, val audio: ByteArray?)
 
+    class RealtimeKey(val secret: String, val model: String, val maxSeconds: Int)
+
+    /** Pide al servidor una llave temporal de OpenAI (2 min) para hablar directo en tiempo real. */
+    fun realtimeKey(context: JSONObject): RealtimeKey {
+        val r = post(JSONObject().put("mode", "realtime_token").put("context", context), 20000)
+        val s = r.optString("secret")
+        if (s.isEmpty()) throw RoxyHttpException(502, "sin_llave")
+        return RealtimeKey(s, r.optString("model", "gpt-realtime-2.1-mini"), r.optInt("max_seconds", 120))
+    }
+
     /** Solo voz: convierte un texto en audio (para el saludo). */
     fun speak(text: String): ByteArray? {
         val r = post(JSONObject().put("mode", "speak").put("text", text), 25000)
