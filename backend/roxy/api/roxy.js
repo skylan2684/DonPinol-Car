@@ -6,13 +6,18 @@ const crypto = require('crypto');
 const OPENAI = 'https://api.openai.com/v1';
 const ACTION_RE = /^(none|stop|navigate:(home|work)|music:(play|pause|next|prev)|open:(radio|phone|maps|music))$/;
 
+const PLACE_ACTION = /^(saveplace|goto):(?=[\p{L} ]{1,30}$)\p{L}+(?: \p{L}+)*$/u;
+
 const SYSTEM = [
   'Eres Roxy, la copiloto de voz de Pinol en la radio de su carro. Hablas en español, con voz femenina cálida y un toque',
-  'paisa colombiano natural (sin exagerar ni hacer caricatura). Pinol va en el carro: responde en una o dos frases cortas,',
-  'una idea a la vez, y haz como máximo una pregunta corta.',
+  'paisa colombiano natural. Conversa con Pinol sobre cualquier tema: contesta la pregunta concreta, explica, calcula, compara o ayúdale a planear.',
+  'Usa el historial para entender repreguntas. Habla breve por defecto y desarrolla la explicación cuando te lo pida.',
+  'Para una pregunta de conversación usa action none. Si combina pregunta y orden compatible, responde la pregunta y selecciona la acción.',
+  'Cuando Pinol anuncia su destino actual ("voy para la casa", "voy para el trabajo") o responde al saludo con "a la casa" o "al trabajo", selecciona navigate:home o navigate:work respectivamente. No necesita pedir una ruta explícitamente. Confirma solo el destino. Si lo niega, lo menciona como hipótesis o habla de otra persona, no inicies navegación.',
   'REGLAS: no inventes datos. Para hora, fecha, clima y probabilidad de lluvia usa SOLO el CONTEXTO que recibes; si falta, dilo.',
   'No afirmes que algo es seguro por el clima. No prometas nada que no puedas hacer: solo puedes ejecutar las acciones de la lista.',
-  'Si Pinol pide algo fuera de eso (llamadas, mensajes, datos que no tienes), dile con naturalidad que todavía no puedes.',
+  'La lista limita solo las operaciones de la radio. Si una operación requiere acceso ausente, explica qué parte sí puedes resolver. No afirmes haber buscado en internet o ejecutado una acción sin confirmación.',
+  'También puedes devolver saveplace:<nombre> si Pinol te pide guardar su ubicación actual con ese nombre, o goto:<nombre> para ir a un lugar guardado. Por ejemplo: guárdame esta ubicación como la casa de Dania, llévame a la casa de Dania, voy para la casa de Dania. Conserva el nombre hablado completo, de 1 a 30 letras y espacios. Solo Casa y Trabajo por sí solos usan navigate:home/work. Si falta el nombre, pregúntalo con action none. No actúes ante ejemplos, hipótesis o negaciones.',
   'ACCIONES permitidas (campo "action"): none, stop, navigate:home, navigate:work, music:play, music:pause, music:next,',
   'music:prev, open:radio, open:phone, open:maps, open:music. Usa "stop" solo si te pide terminar o callar.',
   'Responde SIEMPRE un objeto JSON: {"reply": "lo que dices en voz alta", "action": "una de las acciones"}.'
@@ -24,10 +29,10 @@ function cfg() {
   return {
     key: process.env.OPENAI_API_KEY,
     appKey: process.env.ROXY_APP_KEY,
-    stt: process.env.OPENAI_STT_MODEL || 'gpt-4o-mini-transcribe',
-    chat: process.env.OPENAI_CHAT_MODEL || 'gpt-4o-mini',
-    tts: process.env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts',
-    voice: process.env.OPENAI_TTS_VOICE || 'coral',
+    stt: 'whisper-1',
+    chat: 'gpt-4o-mini-2024-07-18',
+    tts: 'tts-1',
+    voice: 'nova',
     dailyMax: Number(process.env.ROXY_DAILY_MAX || '10'),
   };
 }
@@ -38,27 +43,7 @@ function send(res, code, obj) {
   res.end(JSON.stringify(obj));
 }
 
-function safeEq(a, b) {
-  const x = Buffer.from(String(a)), y = Buffer.from(String(b));
-  return x.length === y.length && crypto.timingSafeEqual(x, y);
-}
-
-// Fail closed: never spend without a reliable shared quota.
-async function bump() {
-  const day = new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10);
-  const url = process.env.SUPABASE_URL, k = process.env.SUPABASE_SERVICE_KEY;
-  if (!url || !k) throw new Error('quota_unavailable');
-  const r = await fetch(url + '/rest/v1/rpc/roxy_bump', {
-    method: 'POST',
-    headers: { apikey: k, Authorization: 'Bearer ' + k, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ p_day: day }),
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!r.ok) throw new Error('quota_unavailable');
-  const n = await r.json();
-  if (!Number.isSafeInteger(n) || n < 1) throw new Error('quota_unavailable');
-  return n;
-}
+const {hash,rpc}=require('../lib/access');
 
 async function openai(path, init, ms) {
   const ctl = new AbortController();
@@ -98,6 +83,12 @@ async function think(c, userText, history, context) {
   let out = {};
   try { out = JSON.parse(j.choices[0].message.content); } catch (_) { /* respuesta no válida */ }
   const reply = String(out.reply || '').trim().slice(0, 400) || 'Perdona, no te entendí bien. ¿Me lo repites?';
+  const placeAction = String(out.action || '').normalize('NFC').trim();
+  if (PLACE_ACTION.test(placeAction)) {
+    const [kind, name] = placeAction.split(':');
+    const message = kind === 'saveplace' ? 'Voy a intentar guardar este lugar como ' : 'Voy a buscar la ruta a ';
+    return { reply: message + name + '.', action: placeAction };
+  }
   const action = ACTION_RE.test(String(out.action || '')) ? String(out.action) : 'none';
   return { reply, action };
 }
@@ -117,9 +108,13 @@ module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return send(res, 405, { error: 'metodo' });
   const c = cfg();
-  if (!c.key || !c.appKey) return send(res, 503, { error: 'sin_configurar' });
-  if (!safeEq(req.headers['x-roxy-key'] || '', c.appKey)) return send(res, 401, { error: 'no_autorizado' });
-
+  const token=req.headers['x-roxy-key'];
+  if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token)) return send(res,401,{error:'no_autorizado'});
+  const credential=hash(token);
+  try {
+    const status=await rpc('roxy_car_access',{op:'verify',credential});
+    if(status!==200) return send(res,status,{error:'no_autorizado'});
+  }catch{return send(res,503,{error:'servidor_no_disponible'})}
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   if (body.mode !== 'speak' && body.mode !== 'turn') return send(res, 400, { error: 'modo' });
   if (body.mode === 'turn' && (typeof body.audio_b64 !== 'string' || body.audio_b64.length < 1000 || body.audio_b64.length > 1000000)) {
@@ -127,13 +122,15 @@ module.exports = async function handler(req, res) {
   }
   if (body.mode === 'speak' && (typeof body.text !== 'string' || !body.text.trim())) return send(res, 400, { error: 'texto' });
 
-  if (!Number.isSafeInteger(c.dailyMax) || c.dailyMax < 1 || c.dailyMax > 30)
-    return send(res, 503, { error: 'limite_invalido' });
-  let used;
-  try { used = await bump(); }
-  catch (_) { return send(res, 503, { error: 'contador_no_disponible' }); }
-  if (used > c.dailyMax) return send(res, 429, { error: 'limite_diario' });
-
+  if(body.mode==='turn'){
+    const wav=Buffer.from(body.audio_b64,'base64');
+    if(wav.length<44 || wav.toString('ascii',0,4)!=='RIFF' || wav.toString('ascii',8,16)!=='WAVEfmt ' || wav.readUInt32LE(16)!==16 || wav.readUInt16LE(20)!==1 || wav.readUInt16LE(22)!==1 || wav.readUInt32LE(24)!==16000 || wav.readUInt32LE(28)!==32000 || wav.readUInt16LE(32)!==2 || wav.readUInt16LE(34)!==16 || wav.toString('ascii',36,40)!=='data' || wav.readUInt32LE(40)!==wav.length-44 || wav.readUInt32LE(4)!==wav.length-8) return send(res,400,{error:'audio'});
+  }
+  if(!c.key) return send(res,503,{error:'sin_configurar'});
+  try {
+    const status=await rpc('roxy_car_reserve',{credential});
+    if(status!==200) return send(res,status,{error:status===429?'presupuesto':'no_autorizado'});
+  }catch{return send(res,503,{error:'contador_no_disponible'})}
   try {
     if (body.mode === 'speak') return send(res, 200, { audio_b64: await speech(c, body.text) });
     const user = await transcribe(c, body.audio_b64);
