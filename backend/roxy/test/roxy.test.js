@@ -57,13 +57,21 @@ function fake(opts = {}) {
       if (opts.ttsFailModel && b.model === opts.ttsFailModel) return { ok: false, status: 404 };
       return { ok: true, arrayBuffer: async () => Buffer.from('mp3').buffer.slice(0, 3) };
     }
+    if (url.endsWith('/realtime/client_secrets')) {
+      log.mint = JSON.parse(init.body);
+      if (opts.mintFails) return { ok: false, status: 400, text: async () => '{"error":"x"}' };
+      return { ok: true, json: async () => ({ value: 'ek_prueba_1234567890', expires_at: 1796240000 }) };
+    }
     if (url.endsWith('/responses')) {
+      const sb = JSON.parse(init.body);
+      log.searchTries = (log.searchTries || []).concat(sb.model + '|' + sb.tools[0].type);
       if (opts.searchFails) return { ok: false, status: 500 };
+      if ((opts.searchReject || []).includes(sb.model + '|' + sb.tools[0].type)) return { ok: false, status: 400, text: async () => '{"error":{"message":"tool not supported"}}' };
       return { ok: true, json: async () => ({ output_text: opts.searchText || 'El dólar está a 36,6 córdobas.' }) };
     }
     throw new Error('llamada inesperada: ' + url);
   };
-  return { log, restore: () => { global.fetch = original; delete process.env.ROXY_SEARCH; delete process.env.OPENAI_TTS_MODEL; } };
+  return { log, restore: () => { global.fetch = original; delete process.env.ROXY_SEARCH; delete process.env.ROXY_REALTIME; delete process.env.OPENAI_TTS_MODEL; } };
 }
 
 test('rechaza métodos que no son POST', async () => {
@@ -224,4 +232,62 @@ test('si OpenAI falla responde 502 sin colgarse', async () => {
   try {
     assert.strictEqual((await call('POST', H, { mode: 'speak', text: 'hola' })).code, 502);
   } finally { global.fetch = original; }
+});
+
+test('si OpenAI rechaza la herramienta de búsqueda, prueba la siguiente combinación y responde', async () => {
+  process.env.ROXY_SEARCH = 'on';
+  const f = fake({
+    searchReject: ['gpt-4o-mini|web_search'],
+    chat: [{ reply: '', action: 'none', search: 'precio del dólar hoy' }, { reply: 'Está a 36,6 córdobas.', action: 'none' }],
+  });
+  try {
+    const out = await call('POST', H, { mode: 'turn', audio_b64: wavB64(), history: [], context: {} });
+    assert.strictEqual(out.code, 200);
+    assert.deepStrictEqual(f.log.searchTries, ['gpt-4o-mini|web_search', 'gpt-4o-mini|web_search_preview']);
+    assert.match(out.body.reply, /36,6/);
+  } finally { f.restore(); }
+});
+
+test('llave temporal: apagada por defecto', async () => {
+  const f = fake();
+  try {
+    const r = await call('POST', H, { mode: 'realtime_token', context: {} });
+    assert.strictEqual(r.code, 404);
+    assert.strictEqual(f.log.mint, undefined);
+  } finally { f.restore(); }
+});
+test('llave temporal: reserva presupuesto, entrega solo la llave temporal y la sesión lleva persona y contexto', async () => {
+  process.env.ROXY_REALTIME = 'on';
+  const f = fake();
+  try {
+    const r = await call('POST', H, { mode: 'realtime_token', context: { hora: '12:30' } });
+    assert.strictEqual(r.code, 200);
+    assert.strictEqual(r.body.secret, 'ek_prueba_1234567890');
+    assert.ok(!JSON.stringify(r.body).includes('clave-de-prueba'), 'la llave real nunca sale');
+    const more = f.log.rpc.filter(x => x.name === 'roxy_car_reserve_more');
+    assert.strictEqual(more.length, 1);
+    assert.strictEqual(more[0].params.cents, 6);
+    assert.strictEqual(f.log.mint.session.type, 'realtime');
+    assert.strictEqual(f.log.mint.expires_after.seconds, 120);
+    assert.match(f.log.mint.session.instructions, /Roxy/);
+    assert.match(f.log.mint.session.instructions, /12:30/);
+  } finally { f.restore(); }
+});
+test('llave temporal: sin presupuesto no se entrega nada', async () => {
+  process.env.ROXY_REALTIME = 'on';
+  const f = fake({ rpc: { roxy_car_reserve_more: 429 } });
+  try {
+    const r = await call('POST', H, { mode: 'realtime_token', context: {} });
+    assert.strictEqual(r.code, 429);
+    assert.strictEqual(f.log.mint, undefined);
+  } finally { f.restore(); }
+});
+test('llave temporal: si OpenAI la rechaza responde 502 sin filtrar detalles', async () => {
+  process.env.ROXY_REALTIME = 'on';
+  const f = fake({ mintFails: true });
+  try {
+    const r = await call('POST', H, { mode: 'realtime_token', context: {} });
+    assert.strictEqual(r.code, 502);
+    assert.deepStrictEqual(r.body, { error: 'servicio' });
+  } finally { f.restore(); }
 });
