@@ -70,11 +70,43 @@ class RoxyController(
         }
     }
 
+    @Volatile private var direct: RealtimeSession? = null
+
+    /** Prueba directa: la radio habla con OpenAI en tiempo real con una llave temporal del servidor. */
+    fun startDirect() {
+        val b = backend
+        if (active || b == null) return
+        active = true
+        exec.execute {
+            duck.request()
+            try {
+                set(RoxyState.THINKING)
+                val key = try { b.realtimeKey(contextProvider()) } catch (e: Exception) {
+                    val p = ServerProblem.describe(e)
+                    set(if (p.offline) RoxyState.OFFLINE else RoxyState.REST)
+                    ui.post { listener.onRoxyText(p.message) }
+                    tts.speakBlocking(p.message)
+                    return@execute
+                }
+                if (!active) return@execute
+                val s = RealtimeSession(key, { st -> set(st) }, { t -> ui.post { listener.onUserText(t) } }, { t -> ui.post { listener.onRoxyText(t) } })
+                direct = s
+                s.run()
+                direct = null
+                if (s.didFail && active) {
+                    val m = "Se cortó la conversación directa. Intenta otra vez."
+                    ui.post { listener.onRoxyText(m) }
+                    tts.speakBlocking(m)
+                }
+            } finally { finish() }
+        }
+    }
+
     /** Corta lo que Roxy está diciendo; la conversación sigue y vuelve a escucharte. */
     fun interrupt() { player.stop(); tts.stop() }
 
     /** Termina la conversación ya. */
-    fun stop() { active = false; mic?.cancel(); player.stop(); tts.stop() }
+    fun stop() { active = false; direct?.stop(); mic?.cancel(); player.stop(); tts.stop() }
 
     fun release() { stop(); exec.shutdown(); tts.shutdown() }
 

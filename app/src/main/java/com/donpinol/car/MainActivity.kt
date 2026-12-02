@@ -747,6 +747,13 @@ class MainActivity : Activity(), LocationListener {
         roxyPortrait = findViewById(R.id.roxyPortrait)
         roxyWave = findViewById(R.id.roxyWave)
         findViewById<View>(R.id.roxyMic).setOnClickListener { onRoxyTap() }
+        // Toque largo en el micrófono: cambia entre Roxy normal y la prueba directa con OpenAI (tiempo real).
+        findViewById<View>(R.id.roxyMic).setOnLongClickListener {
+            val on = !prefs.getBoolean("roxy_direct", false)
+            prefs.edit().putBoolean("roxy_direct", on).apply()
+            AppLauncher.toast(this, if (on) "Roxy: modo DIRECTO (prueba)" else "Roxy: modo normal")
+            true
+        }
         // Roxy se enciende una sola vez con esta versión; después se puede apagar a mano (toque largo).
         if (!prefs.getBoolean("roxy_on_migr_1021", false)) {
             prefs.edit().putBoolean("roxy_on", true).putBoolean("roxy_on_migr_1021", true).apply()
@@ -786,7 +793,7 @@ class MainActivity : Activity(), LocationListener {
                 if (BuildConfig.ROXY_URL.isBlank()) { AppLauncher.toast(this, "Roxy aún no tiene servidor conectado"); return }
                 if (!tokenStore.isPaired()) { showPairDialog(); return }
                 if (!hasMic()) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC); return }
-                roxy.startConversation()
+                if (prefs.getBoolean("roxy_direct", false)) roxy.startDirect() else roxy.startConversation()
             }
         }
     }
