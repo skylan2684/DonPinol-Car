@@ -162,6 +162,8 @@ class MainActivity : Activity(), LocationListener {
         setupButtons()
         showTrip()
         gauge.setSpeed(0f)
+        HomeKeeper.startService(this)
+        HomeKeeper.askOverlayOnce(this)
     }
 
     override fun onDestroy() {
