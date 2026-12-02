@@ -28,6 +28,14 @@ const SYSTEM = [
   'Responde SIEMPRE un objeto JSON: {"reply": "lo que dices en voz alta", "action": "una de las acciones", "search": "consulta o vacío"}.'
 ].join(' ');
 
+const REALTIME_SYSTEM = [
+  'Eres Roxy, la amiga y compañera de viaje de Pinol. Vives en la radio de su carro. Hablas en español, con voz de mujer cálida y un toque paisa colombiano natural, sin exagerar. Tutea siempre.',
+  'Habla como una amiga, no como un asistente: cercana, con buen humor y curiosidad; nada de frases de servicio. Si Pinol se queja o te molesta de juego, tómalo con humor, sin ponerte a la defensiva ni fría.',
+  'Respuestas cortas y naturales, como en una llamada: una o dos frases; si el carro está parado puedes ser un poco más larga. Como máximo una pregunta corta por respuesta.',
+  'Para hora, fecha y clima usa SOLO el CONTEXTO que recibes; si falta, dilo con naturalidad. No inventes datos ni prometas lo que no puedes hacer.',
+  'En este modo de prueba no puedes buscar en internet, llamar, guardar lugares ni controlar la radio: si te lo piden, dilo con calidez y di que para eso uses el modo normal.',
+].join(' ');
+
 const VOICE_STYLE = 'Voz de mujer joven, cálida, cercana y sonriente, con acento colombiano paisa suave y natural. Ritmo tranquilo y expresivo, como una amiga que va de copiloto.';
 
 const SEARCH_FALLBACK = 'Uy, ahora mismo no logro buscar eso en internet. Si quieres, lo intentamos en un ratico.';
@@ -45,6 +53,11 @@ function cfg() {
     searchModel: e.OPENAI_SEARCH_MODEL || 'gpt-4o-mini',
     searchTool: e.OPENAI_SEARCH_TOOL || 'web_search',
     searchCents: Math.min(10, Math.max(1, Number(e.ROXY_SEARCH_CENTS || '3') || 3)),
+    // Prueba «directa»: la radio habla con OpenAI en tiempo real usando una llave temporal que entrega este servidor.
+    realtimeOn: e.ROXY_REALTIME === 'on',
+    realtimeModel: e.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1-mini',
+    realtimeVoice: e.OPENAI_REALTIME_VOICE || 'marin',
+    realtimeCents: Math.min(10, Math.max(1, Number(e.ROXY_REALTIME_CENTS || '6') || 6)),
   };
 }
 
@@ -59,7 +72,11 @@ async function openai(path, init, ms) {
   const t = setTimeout(() => ctl.abort(), ms);
   try {
     const r = await fetch(OPENAI + path, { ...init, signal: ctl.signal });
-    if (!r.ok) throw new Error('openai_' + r.status);
+    if (!r.ok) {
+      let body = '';
+      try { body = (await r.text()).replace(/sk-[A-Za-z0-9_-]+/g, 'sk-***').replace(/\s+/g, ' ').slice(0, 300); } catch (_) {}
+      throw new Error('openai_' + r.status + (body ? ': ' + body : ''));
+    }
     return r;
   } finally { clearTimeout(t); }
 }
@@ -106,13 +123,13 @@ async function askModel(c, msgs) {
 }
 
 // Busca en la web con la API de OpenAI. Devuelve texto corto o lanza error.
-async function searchWeb(c, query) {
+async function searchOnce(c, model, tool, query) {
   const r = await openai('/responses', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + c.key, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: c.searchModel,
-      tools: [{ type: c.searchTool }],
+      model,
+      tools: [{ type: tool }],
       input: 'Busca en la web y resume en español, en máximo 120 palabras y solo con datos verificables (con fecha si aplica): ' + query,
       max_output_tokens: 400,
     }),
@@ -127,6 +144,34 @@ async function searchWeb(c, query) {
   text = text.trim().slice(0, 1500);
   if (!text) throw new Error('search_empty');
   return text;
+}
+
+// Intenta primero lo configurado y, si OpenAI lo rechaza, las combinaciones conocidas.
+// Una llamada rechazada no se cobra, así que probar la siguiente no gasta presupuesto.
+function searchAttempts(c) {
+  const list = [
+    [c.searchModel, c.searchTool],
+    [c.searchModel, 'web_search_preview'],
+    ['gpt-4.1-mini', 'web_search'],
+    ['gpt-4.1-mini', 'web_search_preview'],
+  ];
+  const seen = new Set();
+  return list.filter(([m, t]) => { const k = m + '|' + t; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+async function searchWeb(c, query) {
+  let last = null;
+  for (const [model, tool] of searchAttempts(c)) {
+    try {
+      const text = await searchOnce(c, model, tool, query);
+      console.log('roxy: búsqueda ok con', model, tool);
+      return text;
+    } catch (e) {
+      last = e;
+      console.error('roxy: búsqueda falló con', model, tool, '->', e && e.message);
+    }
+  }
+  throw last || new Error('search_failed');
 }
 
 function cleanQuery(q) {
@@ -153,10 +198,10 @@ async function think(c, credential, userText, history, context) {
   if (!query) return finalize(first);
 
   // La IA pide internet: solo si está encendida y hay presupuesto extra reservado.
-  if (!c.searchOn) return { reply: SEARCH_FALLBACK, action: 'none' };
+  if (!c.searchOn) { console.error('roxy: búsqueda apagada (ROXY_SEARCH)'); return { reply: SEARCH_FALLBACK, action: 'none' }; }
   try {
     const status = await rpc('roxy_car_reserve_more', { credential, cents: c.searchCents });
-    if (status !== 200) return { reply: SEARCH_FALLBACK, action: 'none' };
+    if (status !== 200) { console.error('roxy: sin presupuesto o permiso para buscar, estado', status); return { reply: SEARCH_FALLBACK, action: 'none' }; }
     const facts = await searchWeb(c, query);
     const second = await askModel(c, chatMessages(userText, history, context, facts));
     const reply = String(second.reply || '').trim().slice(0, 600) || SEARCH_FALLBACK;
@@ -188,6 +233,36 @@ async function speech(c, text) {
   }
 }
 
+// Crea una llave temporal de OpenAI (vale 2 minutos para conectarse) que solo sirve para esta conversación.
+async function mintRealtimeSecret(c, context) {
+  const ctx = 'CONTEXTO (datos reales): ' + JSON.stringify(context || {}).slice(0, 1500);
+  const r = await openai('/realtime/client_secrets', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + c.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      expires_after: { anchor: 'created_at', seconds: 120 },
+      session: {
+        type: 'realtime',
+        model: c.realtimeModel,
+        instructions: REALTIME_SYSTEM + ' ' + ctx,
+        output_modalities: ['audio'],
+        max_output_tokens: 400,
+        audio: {
+          input: {
+            format: { type: 'audio/pcm', rate: 24000 },
+            turn_detection: { type: 'server_vad', silence_duration_ms: 600, create_response: true, interrupt_response: true },
+          },
+          output: { format: { type: 'audio/pcm', rate: 24000 }, voice: c.realtimeVoice },
+        },
+      },
+    }),
+  }, 15000);
+  const j = await r.json();
+  const value = typeof j.value === 'string' ? j.value : (j.client_secret && j.client_secret.value);
+  if (typeof value !== 'string' || value.length < 10) throw new Error('realtime_sin_llave');
+  return { secret: value, expires_at: j.expires_at || (j.client_secret && j.client_secret.expires_at) || 0 };
+}
+
 function validWav(b64) {
   const wav = Buffer.from(b64, 'base64');
   return !(wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 16) !== 'WAVEfmt ' ||
@@ -209,13 +284,28 @@ module.exports = async function handler(req, res) {
   } catch { return send(res, 503, { error: 'servidor_no_disponible' }); }
 
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  if (body.mode !== 'speak' && body.mode !== 'turn') return send(res, 400, { error: 'modo' });
+  if (body.mode !== 'speak' && body.mode !== 'turn' && body.mode !== 'realtime_token') return send(res, 400, { error: 'modo' });
   if (body.mode === 'turn' && (typeof body.audio_b64 !== 'string' || body.audio_b64.length < 1000 || body.audio_b64.length > 1000000)) {
     return send(res, 400, { error: 'audio' });
   }
   if (body.mode === 'speak' && (typeof body.text !== 'string' || !body.text.trim())) return send(res, 400, { error: 'texto' });
   if (body.mode === 'turn' && !validWav(body.audio_b64)) return send(res, 400, { error: 'audio' });
   if (!c.key) return send(res, 503, { error: 'sin_configurar' });
+
+  if (body.mode === 'realtime_token') {
+    if (!c.realtimeOn) return send(res, 404, { error: 'no_disponible' });
+    try {
+      const status = await rpc('roxy_car_reserve_more', { credential, cents: c.realtimeCents });
+      if (status !== 200) return send(res, status === 429 ? 429 : 401, { error: status === 429 ? 'presupuesto' : 'no_autorizado' });
+    } catch { return send(res, 503, { error: 'contador_no_disponible' }); }
+    try {
+      const k = await mintRealtimeSecret(c, body.context);
+      return send(res, 200, { secret: k.secret, expires_at: k.expires_at, model: c.realtimeModel, max_seconds: 120 });
+    } catch (e) {
+      console.error('roxy: fallo la llave temporal', e && e.message);
+      return send(res, 502, { error: 'servicio' });
+    }
+  }
 
   try {
     const status = await rpc('roxy_car_reserve', { credential });
