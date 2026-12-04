@@ -83,8 +83,7 @@ class RoxyController(
     private fun speak(text: String) {
         set(RoxyState.SPEAKING)
         ui.post { listener.onRoxyText(text) }
-        val audio = try { backend?.speak(text) } catch (_: Exception) { null }
-        playOrFallback(audio, text)
+        if (active) tts.speakBlocking(text)
     }
 
     private fun playOrFallback(audio: ByteArray?, text: String) {
