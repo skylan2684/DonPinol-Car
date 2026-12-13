@@ -291,3 +291,27 @@ test('llave temporal: si OpenAI la rechaza responde 502 sin filtrar detalles', a
     assert.deepStrictEqual(r.body, { error: 'servicio' });
   } finally { f.restore(); }
 });
+
+test('historial: guarda lo entendido, la respuesta y el nivel de audio, sin guardar el audio', async () => {
+  const f = fake({ rpc: { roxy_car_log: 200 }, heard: 'llama a mi casa' });
+  try {
+    const r = await call('POST', H, { mode: 'turn', audio_b64: wavB64(1) });
+    assert.strictEqual(r.code, 200);
+    const e = f.log.rpc.find(x => x.name === 'roxy_car_log').params.entry;
+    assert.strictEqual(e.heard, 'llama a mi casa');
+    assert.strictEqual(e.reply, 'Hola, Pinol.');
+    assert.strictEqual(e.outcome, 'ok');
+    assert.strictEqual(e.audio_seconds, 1);
+    assert.ok(e.audio_level < 0);
+    assert.ok(!JSON.stringify(e).includes('UklGR'));
+  } finally { f.restore(); }
+});
+
+test('historial: si falla el guardado, Roxy responde igual', async () => {
+  const f = fake({});
+  try {
+    const r = await call('POST', H, { mode: 'turn', audio_b64: wavB64(1) });
+    assert.strictEqual(r.code, 200);
+    assert.strictEqual(r.body.reply, 'Hola, Pinol.');
+  } finally { f.restore(); }
+});

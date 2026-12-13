@@ -271,6 +271,22 @@ function validWav(b64) {
     wav.toString('ascii', 36, 40) !== 'data' || wav.readUInt32LE(40) !== wav.length - 44 || wav.readUInt32LE(4) !== wav.length - 8);
 }
 
+// Nivel medio del audio en dBFS (0 = máximo; cerca de -60 = casi silencio) y duración. No se guarda el audio.
+function audioStats(b64) {
+  const wav = Buffer.from(b64, 'base64');
+  const n = Math.floor((wav.length - 44) / 2);
+  let sum = 0;
+  for (let i = 0; i < n; i++) { const v = wav.readInt16LE(44 + i * 2) / 32768; sum += v * v; }
+  const rms = n > 0 ? Math.sqrt(sum / n) : 0;
+  return { audio_seconds: Math.round(n / 160) / 100, audio_level: Math.max(-96, Math.round(2000 * Math.log10(rms || 1e-9)) / 100) };
+}
+
+// Historial privado para revisar qué entendió y qué respondió Roxy. Si falla, la conversación sigue igual.
+async function record(credential, entry) {
+  try { await rpc('roxy_car_log', { credential, entry }); }
+  catch (e) { console.error('roxy: no se pudo guardar el historial', e && e.message); }
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return send(res, 405, { error: 'metodo' });
@@ -312,14 +328,28 @@ module.exports = async function handler(req, res) {
     if (status !== 200) return send(res, status, { error: status === 429 ? 'presupuesto' : 'no_autorizado' });
   } catch { return send(res, 503, { error: 'contador_no_disponible' }); }
 
+  const entry = { mode: body.mode };
   try {
-    if (body.mode === 'speak') return send(res, 200, { audio_b64: await speech(c, body.text) });
-    const user = await transcribe(c, body.audio_b64);
-    if (!user) return send(res, 200, { user: '', reply: '', action: 'none', audio_b64: '' });
+    if (body.mode === 'speak') {
+      const audio_b64 = await speech(c, body.text);
+      await record(credential, { ...entry, reply: body.text.slice(0, 600), outcome: 'aviso' });
+      return send(res, 200, { audio_b64 });
+    }
+    Object.assign(entry, audioStats(body.audio_b64));
+    entry.heard = await transcribe(c, body.audio_b64);
+    const user = entry.heard;
+    if (!user) {
+      await record(credential, { ...entry, outcome: 'no_entendio' });
+      return send(res, 200, { user: '', reply: '', action: 'none', audio_b64: '' });
+    }
     const { reply, action } = await think(c, credential, user, body.history, body.context);
-    return send(res, 200, { user, reply, action, audio_b64: await speech(c, reply) });
+    Object.assign(entry, { reply, action });
+    const audio_b64 = await speech(c, reply);
+    await record(credential, { ...entry, outcome: 'ok' });
+    return send(res, 200, { user, reply, action, audio_b64 });
   } catch (e) {
     console.error('roxy: fallo con OpenAI', e && e.message);
+    await record(credential, { ...entry, outcome: 'error' });
     return send(res, 502, { error: 'servicio' });
   }
 };
