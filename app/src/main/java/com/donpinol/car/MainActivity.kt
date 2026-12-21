@@ -84,6 +84,17 @@ class MainActivity : Activity(), LocationListener {
     private lateinit var heading: TextView
     private lateinit var trip: TextView
     private lateinit var date: TextView
+    private lateinit var clock: TextView
+    private lateinit var clock2: TextView
+    /** Corrección del reloj con la hora del GPS (0 = el reloj de la radio está bien). */
+    @Volatile private var clockSkewMs = 0L
+    private val nicaragua: java.util.TimeZone = java.util.TimeZone.getTimeZone("America/Managua")
+    private val clockTick = object : Runnable {
+        override fun run() {
+            renderClock()
+            ui.postDelayed(this, ClockLogic.msToNextMinute(shownNow()))
+        }
+    }
     private lateinit var wifi: ImageView
     private lateinit var bt: ImageView
     private lateinit var title: TextView
@@ -142,6 +153,8 @@ class MainActivity : Activity(), LocationListener {
         heading = findViewById(R.id.heading)
         trip = findViewById(R.id.trip)
         date = findViewById(R.id.date)
+        clock = findViewById(R.id.clock)
+        clock2 = findViewById(R.id.clock2)
         wifi = findViewById(R.id.wifi)
         bt = findViewById(R.id.bt)
         title = findViewById(R.id.title)
@@ -163,7 +176,8 @@ class MainActivity : Activity(), LocationListener {
         showTrip()
         gauge.setSpeed(0f)
         HomeKeeper.startService(this)
-        HomeKeeper.askOverlayOnce(this)
+        // Primero, que Android la deje como pantalla de inicio (asi no aparece el launcher del fabricante).
+        if (!HomeKeeper.askDefaultHomeOnce(this)) HomeKeeper.askOverlayOnce(this)
     }
 
     override fun onDestroy() {
@@ -176,7 +190,8 @@ class MainActivity : Activity(), LocationListener {
     override fun onResume() {
         super.onResume()
         map.onResume()
-        updateDate()
+        ui.removeCallbacks(clockTick)
+        ui.post(clockTick)
         updateStatusIcons()
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_TICK)
@@ -187,7 +202,7 @@ class MainActivity : Activity(), LocationListener {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(tick, filter, RECEIVER_EXPORTED)
         else registerReceiver(tick, filter)
         startGps()
-        Thread { try { weatherNow() } catch (_: Exception) {} }.start()
+        if (isOnline()) Thread { try { weatherNow() } catch (_: Exception) {} }.start()
         startMedia()
         ui.post(progressTick)
         maybeGreet()
@@ -201,6 +216,7 @@ class MainActivity : Activity(), LocationListener {
         stopGps()
         stopMedia()
         ui.removeCallbacks(progressTick)
+        ui.removeCallbacks(clockTick)
         prefs.edit().putFloat("trip_m", tripMeters.toFloat()).apply()
     }
 
@@ -846,8 +862,10 @@ class MainActivity : Activity(), LocationListener {
             prefs.edit().putBoolean("roxy_mic_asked", true).apply()
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC_ONLY)
         }
+        // Sin internet no se espera al clima: el saludo sale al instante (con el último clima si lo hay).
+        val online = isOnline()
         Thread {
-            val w = weatherNow()
+            val w = if (online) weatherNow() else lastWeather
             val cal = Calendar.getInstance()
             val text = Greeting.build(roxyName(), cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), w)
             runOnUiThread { if (!isFinishing) roxy.greet(text, hasMic() && BuildConfig.ROXY_URL.isNotBlank() && tokenStore.isPaired()) }
@@ -1012,26 +1030,60 @@ class MainActivity : Activity(), LocationListener {
 
     private val tick = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            updateDate(); updateStatusIcons()
+            renderClock(); updateStatusIcons()
+            // Llegó la señal: se completa lo que necesita internet, sin haber frenado lo demás.
+            if (i.action == ConnectivityManager.CONNECTIVITY_ACTION && isOnline()) {
+                if (lastWeather == null) Thread { try { weatherNow() } catch (_: Exception) {} }.start()
+                map.invalidate()
+            }
         }
     }
 
+    /** Hora a mostrar: la del sistema, o la del GPS si la radio tiene el reloj corrido (sin internet). */
+    private fun shownNow(): Long = ClockLogic.now(System.currentTimeMillis(), clockSkewMs)
+
+    private fun renderClock() {
+        val now = Date(shownNow())
+        val top = SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a", Locale("es"))
+        val side = SimpleDateFormat("h:mm a", Locale("es"))
+        top.timeZone = nicaragua; side.timeZone = nicaragua
+        clock.text = top.format(now)
+        clock2.text = side.format(now)
+        updateDate()
+    }
+
     private fun updateDate() {
-        val s = SimpleDateFormat("EEEE d MMM", Locale("es")).format(Date())
-        date.text = s.replaceFirstChar { it.uppercase() }
+        val f = SimpleDateFormat("EEEE d MMM", Locale("es"))
+        f.timeZone = nicaragua
+        date.text = f.format(Date(shownNow())).replaceFirstChar { it.uppercase() }
+    }
+
+    /** La lectura GPS trae la hora exacta: sirve para corregir el reloj aunque no haya datos ni WiFi. */
+    private fun updateClockFromGps(loc: Location) {
+        if (loc.provider != LocationManager.GPS_PROVIDER) return
+        val ageMs = if (Build.VERSION.SDK_INT >= 17)
+            (android.os.SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000L else 0L
+        val s = ClockLogic.skew(loc.time, ageMs, System.currentTimeMillis()) ?: return
+        val before = ClockLogic.now(0L, clockSkewMs)
+        clockSkewMs = s
+        if (ClockLogic.now(0L, s) != before) { ui.removeCallbacks(clockTick); ui.post(clockTick) }
     }
 
     @Suppress("DEPRECATION")
     private fun legacyOnline(cm: ConnectivityManager?): Boolean = cm?.activeNetworkInfo?.isConnected == true
 
-    private fun updateStatusIcons() {
+    private fun isOnline(): Boolean = try {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val online = if (Build.VERSION.SDK_INT >= 23) {
+        if (Build.VERSION.SDK_INT >= 23) {
             val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
             caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         } else {
             legacyOnline(cm)
         }
+    } catch (_: Exception) { false }
+
+    private fun updateStatusIcons() {
+        val online = isOnline()
         wifi.alpha = if (online) 1f else 0.25f
 
         val btOn = try {
@@ -1079,6 +1131,7 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onLocationChanged(loc: Location) {
         lastFixAt = android.os.SystemClock.elapsedRealtime()
+        updateClockFromGps(loc)
         val shownKmh = CarLogic.displayKmh(loc.speed, loc.hasSpeed())
         val bearingErr: Float? = if (Build.VERSION.SDK_INT >= 26 && loc.hasBearingAccuracy()) loc.bearingAccuracyDegrees else null
         // Rumbo solo si el carro avanza y la lectura es fiable; si no, se conserva el ultimo valido.

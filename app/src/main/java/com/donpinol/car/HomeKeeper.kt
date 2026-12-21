@@ -1,9 +1,12 @@
 package com.donpinol.car
 
+import android.app.Activity
 import android.app.AppOpsManager
+import android.app.role.RoleManager
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Process
@@ -14,6 +17,7 @@ object HomeKeeper {
 
     const val PREF_ENABLED = "home_keeper"        // por defecto: activado
     const val PREF_ASKED_OVERLAY = "overlay_asked"
+    const val PREF_ASKED_DEFAULT = "default_home_asked_v1"
 
     fun enabled(ctx: Context): Boolean =
         ctx.getSharedPreferences("donpinol", Context.MODE_PRIVATE).getBoolean(PREF_ENABLED, true)
@@ -50,11 +54,53 @@ object HomeKeeper {
         try { ctx.startActivity(i) } catch (_: Exception) {}
     }
 
+    /**
+     * true si DonPinol Car es la pantalla de inicio predeterminada: entonces Android la abre directo al
+     * encender, sin pasar por el launcher del fabricante.
+     */
+    fun isDefaultHome(ctx: Context): Boolean = try {
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        ctx.packageManager.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo?.packageName == ctx.packageName
+    } catch (_: Exception) { false }
+
     fun tryBringToFront(ctx: Context) {
         if (HomeKeeperLogic.shouldBringToFront(
-                enabled(ctx), canStartFromBackground(ctx), foregroundPackage(ctx),
+                enabled(ctx), isDefaultHome(ctx), canStartFromBackground(ctx), foregroundPackage(ctx),
                 launcherPackages(ctx), ctx.packageName)) bringToFront(ctx)
     }
+
+    /**
+     * Si DonPinol Car no es la pantalla de inicio predeterminada, abre UNA vez la ventana de Android
+     * para elegirla (Android 10+: la de "app de inicio"; antes, los ajustes de inicio).
+     * Devuelve true si abrio algo.
+     */
+    fun askDefaultHomeOnce(act: Activity): Boolean {
+        if (!enabled(act) || isDefaultHome(act)) return false
+        val prefs = act.getSharedPreferences("donpinol", Context.MODE_PRIVATE)
+        if (prefs.getBoolean(PREF_ASKED_DEFAULT, false)) return false
+        prefs.edit().putBoolean(PREF_ASKED_DEFAULT, true).apply()
+        return openDefaultHomeChooser(act)
+    }
+
+    fun openDefaultHomeChooser(act: Activity): Boolean {
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                val rm = act.getSystemService(RoleManager::class.java)
+                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME) && !rm.isRoleHeld(RoleManager.ROLE_HOME)) {
+                    @Suppress("DEPRECATION")
+                    act.startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME), REQ_DEFAULT_HOME)
+                    return true
+                }
+            } catch (_: Exception) {}
+        }
+        for (action in arrayOf(Settings.ACTION_HOME_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) {
+            try { act.startActivity(Intent(action)); return true } catch (_: Exception) {}
+        }
+        return false
+    }
+
+    const val REQ_DEFAULT_HOME = 41
 
     fun startService(ctx: Context) {
         if (!enabled(ctx)) return
@@ -66,7 +112,7 @@ object HomeKeeper {
 
     /** Pide una sola vez el permiso de "mostrar sobre otras apps". Devuelve true si abrio la pantalla de ajustes. */
     fun askOverlayOnce(ctx: Context): Boolean {
-        if (canStartFromBackground(ctx)) return false
+        if (canStartFromBackground(ctx) || isDefaultHome(ctx)) return false
         val prefs = ctx.getSharedPreferences("donpinol", Context.MODE_PRIVATE)
         if (prefs.getBoolean(PREF_ASKED_OVERLAY, false)) return false
         prefs.edit().putBoolean(PREF_ASKED_OVERLAY, true).apply()

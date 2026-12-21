@@ -5,7 +5,7 @@
         <ImageView android:layout_width="34dp" android:layout_height="match_parent" android:layout_marginEnd="8dp" android:src="@drawable/future_logo" android:contentDescription="@null" android:scaleType="fitCenter"/>
         <TextView android:id="@+id/logo" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="sans-serif-black" android:textStyle="italic|bold" android:textColor="#F3F8FF" android:textSize="19sp" android:singleLine="true"/>
         <TextView android:id="@+id/weather" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="14dp" android:textColor="#F3F8FF" android:textSize="16sp" android:visibility="gone"/>
-        <TextClock android:id="@+id/clock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:format12Hour="h:mm a" android:format24Hour="HH:mm" android:textColor="#F3F8FF" android:textSize="21sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/clock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#F3F8FF" android:textSize="21sp" android:textStyle="bold"/>
         <TextView android:id="@+id/date" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="12dp" android:layout_marginEnd="10dp" android:textColor="#9DB5B3" android:textSize="12sp" android:singleLine="true"/>
         <ImageView android:id="@+id/wifi" android:layout_width="18dp" android:layout_height="18dp" android:layout_marginEnd="10dp" android:contentDescription="Wi-Fi" android:src="@drawable/ic_wifi" android:tint="#9DB5B3"/>
         <ImageView android:id="@+id/bt" android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="Bluetooth" android:src="@drawable/ic_bt" android:tint="#2FE0D0"/>
@@ -32,7 +32,7 @@
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#426067"/>
                 <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:orientation="vertical">
                     <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Hora" android:textSize="12sp" android:textColor="#AEBFC4"/>
-                    <TextClock android:layout_width="match_parent" android:layout_height="wrap_content" android:format12Hour="h:mm a" android:format24Hour="h:mm a" android:textSize="19sp" android:textStyle="bold" android:textColor="#F3F8FF"/>
+                    <TextView android:id="@+id/clock2" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="19sp" android:textStyle="bold" android:textColor="#F3F8FF"/>
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>

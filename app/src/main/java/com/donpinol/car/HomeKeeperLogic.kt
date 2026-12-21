@@ -7,10 +7,12 @@ package com.donpinol.car
 object HomeKeeperLogic {
 
     /** Pausas (ms) tras el evento: el launcher del fabricante suele abrirse unos segundos despues. */
-    val RETRY_DELAYS_MS = longArrayOf(800L, 2500L, 5000L)
+    val RETRY_DELAYS_MS = longArrayOf(300L, 1200L, 2500L, 5000L)
 
     /**
      * @param enabled el usuario no lo desactivo
+     * @param isDefaultHome DonPinol Car ya es la pantalla de inicio predeterminada: Android la abre solo,
+     *   asi que no hay que "traerla al frente" (eso era lo que hacia ver los dos launchers a la vez)
      * @param canStartFromBackground permiso de "mostrar sobre otras apps" (o Android < 10)
      * @param foregroundPkg app que se ve ahora; null si no se puede saber
      * @param launcherPkgs paquetes que son launchers (pantallas de inicio) en la radio
@@ -18,12 +20,13 @@ object HomeKeeperLogic {
      */
     fun shouldBringToFront(
         enabled: Boolean,
+        isDefaultHome: Boolean,
         canStartFromBackground: Boolean,
         foregroundPkg: String?,
         launcherPkgs: Set<String>,
         ownPkg: String
     ): Boolean {
-        if (!enabled || !canStartFromBackground) return false
+        if (!enabled || isDefaultHome || !canStartFromBackground) return false
         if (foregroundPkg == ownPkg) return false
         // Si sabemos que hay otra app (mapa, musica, llamada), no se la quitamos.
         if (foregroundPkg != null && foregroundPkg !in launcherPkgs) return false
