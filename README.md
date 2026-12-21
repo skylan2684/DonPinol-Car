@@ -18,7 +18,7 @@ También funciona en un teléfono Android 8 o superior.
   Con Valeria abierta encima, el GPS y las vueltas habladas siguen.
 - Voz de los avisos de manejo (vueltas, «recalculando», «llegaste», velocidad a 80 y 100 km/h): la del sistema Android (`CarVoice`), sin internet.
 
-Roxy (voz con OpenAI y servidor propio) quedó archivada el 21 dic 2026: el código está en la etiqueta `roxy-archivada`
+Roxy (voz con OpenAI y servidor propio) quedó archivada el 21 dic 2026: su código queda en el historial de GitHub (commit f15df0b, el último con Roxy)
 y el servidor en `backend/roxy` (sin tocar).
 
 No incluye gasolina, temperatura, RPM ni puertas: la radio no recibe datos CAN del carro.
