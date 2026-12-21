@@ -29,3 +29,12 @@ Pedidos de Pinol (canal donpinol-car):
 ## Firma
 - Las versiones publicadas van firmadas con la llave DonPinol (repo DonPinol-Firma, firmar.yml).
   La APK sin firmar la arma el CI público de este repo (sin-firmar.yml) al hacer push a main.
+
+## Saludo al encender al estilo de Valeria (pedido de Pinol, mismo día)
+- `ValeriaGreeting.kt`: frases propias (no copiadas de ninguna serie) por franja horaria, tono cariñoso con
+  sarcasmo suave, nivel "amigos" (lo seguro para cualquier etapa de confianza de Valeria). No repite la última.
+- Se dice con la voz del sistema de la radio (`roxy.warnLocally`): sin internet, sin servidor de Roxy, sin gasto, sin micrófono.
+- Sale una vez por encendido (SessionGate: tras reinicio o 90 min). Usa el clima solo si ya se conocía; no lo espera.
+- Ya no pide el micrófono al arrancar (solo al tocar el micrófono).
+- La app del carro no puede leer la mente de Valeria (está en su propia app); cuando el hilo de Valeria en el carro
+  la integre, este saludo puede pasar a la app de Valeria o usar su voz.

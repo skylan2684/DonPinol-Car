@@ -858,17 +858,16 @@ class MainActivity : Activity(), LocationListener {
         val now = android.os.SystemClock.elapsedRealtime()
         if (!SessionGate.shouldGreet(now, prefs.getLong("roxy_last_greet", -1L))) return
         prefs.edit().putLong("roxy_last_greet", now).apply()
-        if (!hasMic() && !prefs.getBoolean("roxy_mic_asked", false)) {
-            prefs.edit().putBoolean("roxy_mic_asked", true).apply()
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC_ONLY)
-        }
-        // Sin internet no se espera al clima: el saludo sale al instante (con el último clima si lo hay).
-        val online = isOnline()
+        // Saludo al estilo de Valeria, con la voz de la radio: sin internet, sin servidor y sin gasto.
+        // Saluda al instante: usa el clima solo si ya se conoce (no espera a internet).
         Thread {
-            val w = if (online) weatherNow() else lastWeather
-            val cal = Calendar.getInstance()
-            val text = Greeting.build(roxyName(), cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), w)
-            runOnUiThread { if (!isFinishing) roxy.greet(text, hasMic() && BuildConfig.ROXY_URL.isNotBlank() && tokenStore.isPaired()) }
+            val w = lastWeather
+            val cal = Calendar.getInstance(nicaragua).apply { timeInMillis = shownNow() }
+            val hour = cal.get(Calendar.HOUR_OF_DAY)
+            val idx = ValeriaGreeting.pick(hour, (System.nanoTime() % 1000).toInt(), prefs.getInt("vale_greet_last", -1))
+            prefs.edit().putInt("vale_greet_last", idx).apply()
+            val text = ValeriaGreeting.build(roxyName(), hour, cal.get(Calendar.MINUTE), idx, w)
+            runOnUiThread { if (!isFinishing) roxy.warnLocally(text) }
         }.start()
     }
 
