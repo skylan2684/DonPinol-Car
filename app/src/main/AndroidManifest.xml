@@ -4,7 +4,6 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -17,6 +16,8 @@
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <queries>
+        <!-- Valeria (app aparte): el launcher la abre y le pasa dónde va el carro (21 dic 2026). -->
+        <package android:name="com.donpinol.valeriapantalla" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
@@ -76,6 +77,15 @@
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- «Valeria, llévame a casa»: Valeria pide la ruta y el launcher la dibuja en su mapa. -->
+        <receiver
+            android:name=".RutaReceptor"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.donpinol.car.RUTA" />
             </intent-filter>
         </receiver>
 

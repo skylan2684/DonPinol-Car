@@ -1,4 +1,4 @@
-package com.donpinol.car.roxy
+package com.donpinol.car.datos
 
 /** Texto del saludo de arranque. Solo usa datos reales; si no hay clima, no lo inventa. */
 object Greeting {

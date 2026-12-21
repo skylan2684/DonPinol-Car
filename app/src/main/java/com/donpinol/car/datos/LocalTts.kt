@@ -1,4 +1,4 @@
-package com.donpinol.car.roxy
+package com.donpinol.car.datos
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
@@ -37,7 +37,7 @@ class LocalTts(ctx: Context) {
             @Deprecated("Requerido por la API")
             override fun onError(utteranceId: String?) { done.countDown() }
         })
-        t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "roxy" + System.nanoTime())
+        t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "carro" + System.nanoTime())
         done.await(60, TimeUnit.SECONDS)
     }
 

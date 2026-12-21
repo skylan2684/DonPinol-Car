@@ -1,6 +1,6 @@
 package com.donpinol.car
 
-import com.donpinol.car.roxy.Greeting
+import com.donpinol.car.datos.Greeting
 
 /**
  * Saludo de arranque al estilo de Valeria: cariñosa, con un sarcasmo suave, sin internet.

@@ -1,4 +1,4 @@
-package com.donpinol.car.roxy
+package com.donpinol.car.datos
 
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -56,7 +56,7 @@ class PlaceCache(private val maxMeters: Double = 100.0, private val maxAgeMs: Lo
 }
 
 /**
- * Geocodificacion inversa BAJO DEMANDA (solo cuando Roxy la necesita), con cache,
+ * Geocodificacion inversa BAJO DEMANDA (solo cuando Valeria la necesita), con cache,
  * al menos [minGapMs] entre llamadas y una pausa [backoffMs] tras un fallo.
  * [fetch] devuelve el JSON o null; no hace falta red para probarlo.
  */

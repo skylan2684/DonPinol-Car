@@ -1,4 +1,4 @@
-package com.donpinol.car.roxy
+package com.donpinol.car.datos
 
 import android.content.Context
 import android.media.AudioAttributes
@@ -6,7 +6,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 
-/** Baja el volumen de la música mientras Roxy conversa (y la devuelve al terminar). */
+/** Baja el volumen de la música mientras habla la voz del carro (y la devuelve al terminar). */
 class AudioDucker(ctx: Context) {
     private val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var request: AudioFocusRequest? = null
@@ -42,7 +42,7 @@ class AudioDucker(ctx: Context) {
         request = null
     }
 
-    /** Sube el volumen general al 80 % como mínimo mientras Roxy habla, y lo devuelve al terminar. */
+    /** Sube el volumen general al 80 % como mínimo mientras habla la voz del carro, y lo devuelve al terminar. */
     private fun raiseVolume() {
         try {
             if (savedVol >= 0) return

@@ -43,21 +43,15 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
-import com.donpinol.car.roxy.Greeting
-import com.donpinol.car.roxy.RoxyActions
-import com.donpinol.car.roxy.PairingClient
-import com.donpinol.car.roxy.PairingRules
-import com.donpinol.car.roxy.GpsContext
-import com.donpinol.car.roxy.GpsFix
-import com.donpinol.car.roxy.NominatimClient
-import com.donpinol.car.roxy.ReverseGeocoder
-import com.donpinol.car.roxy.RoxyBackend
-import com.donpinol.car.roxy.TokenStore
-import com.donpinol.car.roxy.RoxyController
-import com.donpinol.car.roxy.RoxyListener
-import com.donpinol.car.roxy.RoxyState
-import com.donpinol.car.roxy.SessionGate
-import com.donpinol.car.roxy.WeatherClient
+import com.donpinol.car.datos.Greeting
+import com.donpinol.car.datos.GpsContext
+import com.donpinol.car.datos.GpsFix
+import com.donpinol.car.datos.NominatimClient
+import com.donpinol.car.datos.PlaceInfo
+import com.donpinol.car.datos.ReverseGeocoder
+import com.donpinol.car.datos.SessionGate
+import com.donpinol.car.datos.WeatherClient
+import org.json.JSONArray
 import org.json.JSONObject
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -110,10 +104,10 @@ class MainActivity : Activity(), LocationListener {
     private var arrowIcon: android.graphics.drawable.Drawable? = null
     private var dotIcon: android.graphics.drawable.Drawable? = null
     private val headingTracker = HeadingTracker()
-    /** Solo la ultima lectura de GPS (sin historial); Roxy la lee desde otro hilo. */
+    /** Solo la ultima lectura de GPS (sin historial); lo que se le pasa a Valeria se arma en otro hilo. */
     @Volatile private var lastFix: GpsFix? = null
     private val geocoder = ReverseGeocoder(
-        { la, lo -> NominatimClient.fetch(la, lo, "DonPinolCar/" + BuildConfig.VERSION_NAME + " (launcher de radio; Roxy)") },
+        { la, lo -> NominatimClient.fetch(la, lo, "DonPinolCar/" + BuildConfig.VERSION_NAME + " (launcher de radio; Valeria)") },
         { android.os.SystemClock.elapsedRealtime() }
     )
     private var shownHeading: Float? = null      // rumbo con el que esta girado el mapa
@@ -121,15 +115,18 @@ class MainActivity : Activity(), LocationListener {
     private lateinit var mapStatus: TextView
     private var mapZoomed = false
 
-    // Roxy (voz)
-    private lateinit var roxy: RoxyController
-    private lateinit var roxyChip: TextView
-    private lateinit var roxyText: TextView
-    private lateinit var roxyPortrait: RoxyPortraitView
-    private lateinit var roxyWave: RoxyWaveView
+    // Valeria (app aparte) y la voz de los avisos de manejo
+    private lateinit var voz: CarVoice
+    private lateinit var valeriaFoto: ValeriaFotoView
+    private lateinit var valeriaChip: TextView
+    private lateinit var valeriaNota: TextView
+    private lateinit var valeriaFrase: TextView
     private lateinit var weatherView: TextView
-    private var roxyState = RoxyState.REST
     @Volatile private var lastWeather: Greeting.Weather? = null
+    /** Calle/barrio/ciudad más reciente (para abrir a Valeria sin esperar internet). */
+    @Volatile private var lastPlace: PlaceInfo? = null
+    /** Ruta activa, para que Valeria sepa cuánto falta. */
+    @Volatile private var routeInfo: JSONObject? = null
 
     // GPS
     private var locationManager: LocationManager? = null
@@ -170,8 +167,9 @@ class MainActivity : Activity(), LocationListener {
         logo.setSpan(ForegroundColorSpan(orange), 9, 12, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         findViewById<TextView>(R.id.logo).text = logo
 
+        voz = CarVoice(this)
         setupMap()
-        setupRoxy()
+        setupValeria()
         setupButtons()
         showTrip()
         gauge.setSpeed(0f)
@@ -183,7 +181,9 @@ class MainActivity : Activity(), LocationListener {
     override fun onDestroy() {
         super.onDestroy()
         headingAnim?.cancel()
-        roxy.release()
+        RutaReceptor.listener = null
+        voz.release()
+        valeriaExec.shutdownNow()
         map.onDetach()
     }
 
@@ -205,15 +205,18 @@ class MainActivity : Activity(), LocationListener {
         if (isOnline()) Thread { try { weatherNow() } catch (_: Exception) {} }.start()
         startMedia()
         ui.post(progressTick)
+        valeriaOut = false
+        renderValeria()
+        takePendingRoute()
         maybeGreet()
     }
 
     override fun onPause() {
         super.onPause()
-        roxy.stop()
         map.onPause()
         try { unregisterReceiver(tick) } catch (_: Exception) {}
-        stopGps()
+        // Con Valeria abierta encima, el GPS sigue: ella sabe dónde van y la ruta sigue diciendo las vueltas.
+        if (!valeriaOut) stopGps()
         stopMedia()
         ui.removeCallbacks(progressTick)
         ui.removeCallbacks(clockTick)
@@ -412,19 +415,7 @@ class MainActivity : Activity(), LocationListener {
     private fun contacts(): List<Contact> = ContactBook.parse(prefs.getString("contactos", null))
     private fun saveContacts(list: List<Contact>) { prefs.edit().putString("contactos", ContactBook.serialize(list)).apply() }
 
-    /** "Llámate a mamá": se busca en los contactos de Roxy (solo aquí, nunca en el servidor) y se marca. */
-    private fun callContact(spoken: String) {
-        val c = ContactBook.find(contacts(), spoken)
-        if (c == null) {
-            val msg = "No tengo a $spoken en mis contactos. Mantén presionado Teléfono para agregarlo."
-            AppLauncher.toast(this, msg)
-            if (roxyEnabled()) roxy.warnLocally("No encuentro a $spoken en mis contactos")
-            return
-        }
-        placeCall(c)
-    }
-
-    // ---------------------------------------------------------------- Lugares guardados por voz
+    // ---------------------------------------------------------------- Lugares guardados
 
     private fun places(): List<SavedPlace> = PlaceBook.parse(prefs.getString("lugares", null))
     private fun savePlaces(list: List<SavedPlace>) { prefs.edit().putString("lugares", PlaceBook.serialize(list)).apply() }
@@ -465,10 +456,10 @@ class MainActivity : Activity(), LocationListener {
     private fun showPlaces() {
         val list = places()
         val b = AlertDialog.Builder(this)
-            .setTitle("Lugares de Roxy")
+            .setTitle("Lugares guardados")
             .setNeutralButton("Guardar aquí") { _, _ -> askPlaceName() }
             .setNegativeButton("Cerrar", null)
-        if (list.isEmpty()) b.setMessage("Di «Roxy, guárdame esta ubicación como…» o toca «Guardar aquí» estando en el lugar.")
+        if (list.isEmpty()) b.setMessage("Toca «Guardar aquí» estando en el lugar. Después le puedes decir a Valeria «llévame a…» con ese nombre.")
         else b.setItems(list.map { it.name }.toTypedArray()) { _, i -> routeToAddress(list[i].name, RouteLogic.coordsText(list[i].lat, list[i].lon)) }
         val dlg = b.show()
         dlg.listView?.setOnItemLongClickListener { _, _, i, _ ->
@@ -514,10 +505,10 @@ class MainActivity : Activity(), LocationListener {
         val list = contacts()
         val labels = list.map { it.name + "  ·  " + it.number }.toTypedArray()
         val b = AlertDialog.Builder(this)
-            .setTitle("Contactos de Roxy")
+            .setTitle("Contactos")
             .setNeutralButton("Agregar") { _, _ -> addContact() }
             .setNegativeButton("Cerrar", null)
-        if (list.isEmpty()) b.setMessage("Aquí guardas a quién llamar por voz («Roxy, llama a mamá»). Toca «Agregar».")
+        if (list.isEmpty()) b.setMessage("Aquí guardas a quién llamar rápido desde la radio. Toca «Agregar».")
         else b.setItems(labels) { _, i -> placeCall(list[i]) }
         val dlg = b.show()
         // Mantén presionado un contacto para quitarlo.
@@ -580,7 +571,7 @@ class MainActivity : Activity(), LocationListener {
         AppLauncher.toast(this, text)
     }
 
-    /** Casa/Trabajo por voz: calcula el camino por calles y lo dibuja en este mismo mapa (sin abrir otra app). */
+    /** Casa/Trabajo: calcula el camino por calles y lo dibuja en este mismo mapa (sin abrir otra app). */
     private fun routeToPlace(work: Boolean) {
         val name = if (work) "Trabajo" else "Casa"
         routeToAddress(name, prefs.getString(if (work) "addr_work" else "addr_home", null)?.trim())
@@ -666,7 +657,9 @@ class MainActivity : Activity(), LocationListener {
         val eta = SimpleDateFormat("h:mm a", Locale("es")).format(Date(System.currentTimeMillis() + (p.remainingS * 1000).toLong()))
         setRouteNote("➤ ${p.nextText} · ${NavGuide.distanceText(p.metersToManeuver)}\n" +
             "$routeName · ${RouteLogic.summary(p.remainingM, p.remainingS)} · llegada ~$eta  ✕")
-        if (roxyEnabled()) navVoice.next(p.stepIndex, p.metersToManeuver, p.nextText, p.stepIndex >= r.steps.size - 2)?.let { roxy.warnLocally(it) }
+        navVoice.next(p.stepIndex, p.metersToManeuver, p.nextText, p.stepIndex >= r.steps.size - 2)?.let { voz.say(it) }
+        routeInfo = JSONObject().put("destino", routeName).put("falta", RouteLogic.summary(p.remainingM, p.remainingS))
+            .put("llegada", eta).put("siguiente", "${p.nextText} en ${NavGuide.distanceText(p.metersToManeuver)}")
     }
 
     /** Te saliste del camino: se calcula uno nuevo desde donde estás hasta el mismo destino (el mapa no se mueve). */
@@ -677,7 +670,7 @@ class MainActivity : Activity(), LocationListener {
         val seq = ++routeSeq
         val name = routeName
         setRouteNote("Recalculando ruta a $name…")
-        if (roxyEnabled()) roxy.warnLocally("Recalculando la ruta")
+        voz.say("Recalculando la ruta")
         routeExec.execute {
             try {
                 val r = RouteLogic.route(from.latitude, from.longitude, dest.latitude, dest.longitude)
@@ -709,165 +702,186 @@ class MainActivity : Activity(), LocationListener {
         removeRouteOverlays()
         routeDest = null
         routeResult = null; navAlongM = 0.0; navVoice.reset()
+        routeInfo = null
         setRouteNote(null)
         map.invalidate()
     }
 
-    // ---------------------------------------------------------------- Roxy (voz)
+    // ---------------------------------------------------------------- Valeria (app aparte, 21 dic 2026)
 
-    private fun roxyEnabled() = prefs.getBoolean("roxy_on", true)
-    private fun roxyName() = prefs.getString("roxy_name", "Pinol") ?: "Pinol"
-    private fun hasMic() = Build.VERSION.SDK_INT < 23 ||
-        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    /** Valeria quedó abierta encima del launcher (llamada o chat): el GPS sigue y se le manda dónde van. */
+    private var valeriaOut = false
+    private var valeriaInstalled = false
+    private var valeriaPhotoSet = false
+    private var lastMoving: Boolean? = null
+    private var lastValeriaSend = 0L
+    private val valeriaExec = java.util.concurrent.Executors.newSingleThreadExecutor()
 
-    private val tokenStore by lazy { TokenStore(this) }
-
-    private fun setupRoxy() {
-        val backend = if (BuildConfig.ROXY_URL.isNotBlank())
-            RoxyBackend(BuildConfig.ROXY_URL, { tokenStore.get() }, {
-                // El servidor revocó o no reconoce el token de esta radio: se borra y hay que emparejar otra vez.
-                tokenStore.clear()
-            }) else null
-        roxy = RoxyController(this, backend, object : RoxyListener {
-            override fun onState(state: RoxyState) { roxyState = state; renderRoxyChip() }
-            override fun onUserText(text: String) { runOnUiThread { roxyText.text = "Tú: $text" } }
-            override fun onRoxyText(text: String) { runOnUiThread { roxyText.text = text } }
-        }, object : RoxyActions {
-            override fun navigate(place: String) {
-                routeToPlace(place == "work")
-            }
-            override fun call(name: String) { callContact(name) }
-            override fun savePlace(name: String) { saveHere(name) }
-            override fun goTo(name: String) { goToSaved(name) }
-            override fun music(cmd: String) {
-                val c = controller
-                when (cmd) {
-                    "play" -> if (c != null) c.transportControls.play() else openMusicApp()
-                    "pause" -> c?.transportControls?.pause()
-                    "next" -> c?.transportControls?.skipToNext()
-                    "prev" -> c?.transportControls?.skipToPrevious()
-                }
-            }
-            override fun open(app: String) {
-                when (app) {
-                    "radio" -> findViewById<View>(R.id.dockRadio).performClick()
-                    "phone" -> findViewById<View>(R.id.dockPhone).performClick()
-                    "maps" -> AppLauncher.openMaps(this@MainActivity)
-                    "music" -> openMusicApp()
-                }
-            }
-        }, { roxyContext() })
-
-        roxyChip = findViewById(R.id.roxyChip)
-        roxyText = findViewById(R.id.roxyText)
-        roxyPortrait = findViewById(R.id.roxyPortrait)
-        roxyWave = findViewById(R.id.roxyWave)
-        findViewById<View>(R.id.roxyMic).setOnClickListener { onRoxyTap() }
-        // Toque largo en el micrófono: cambia entre Roxy normal y la prueba directa con OpenAI (tiempo real).
-        findViewById<View>(R.id.roxyMic).setOnLongClickListener {
-            val on = !prefs.getBoolean("roxy_direct", false)
-            prefs.edit().putBoolean("roxy_direct", on).apply()
-            AppLauncher.toast(this, if (on) "Roxy: modo DIRECTO (prueba)" else "Roxy: modo normal")
-            true
-        }
-        // Roxy se enciende una sola vez con esta versión; después se puede apagar a mano (toque largo).
-        if (!prefs.getBoolean("roxy_on_migr_1021", false)) {
-            prefs.edit().putBoolean("roxy_on", true).putBoolean("roxy_on_migr_1021", true).apply()
-        }
-        findViewById<View>(R.id.roxyPanel).apply {
-            setOnClickListener { onRoxyTap() }
-            setOnLongClickListener { toggleRoxy(); true }
-        }
-        renderRoxyChip()
+    private fun setupValeria() {
+        valeriaFoto = findViewById(R.id.valeriaFoto)
+        valeriaChip = findViewById(R.id.valeriaChip)
+        valeriaNota = findViewById(R.id.valeriaNota)
+        valeriaFrase = findViewById(R.id.valeriaFrase)
+        findViewById<View>(R.id.btnHablar).setOnClickListener { openValeria("voz") }
+        findViewById<View>(R.id.btnVideo).setOnClickListener { openValeria("video") }
+        // Tocar su foto o el panel abre su chat.
+        findViewById<View>(R.id.valeriaPanel).setOnClickListener { openValeria(null) }
+        valeriaFoto.setOnClickListener { openValeria(null) }
+        // «Valeria, llévame a casa»: ella pide la ruta y se dibuja en este mapa.
+        RutaReceptor.listener = { d -> runOnUiThread { if (!isFinishing) routeFromValeria(d) } }
+        renderValeria()
     }
 
-    private fun renderRoxyChip() {
-        val (label, color) = if (!roxyEnabled()) "Apagada" to 0xFF5B7285.toInt() else when (roxyState) {
-            RoxyState.REST -> "Lista" to 0xFF2FE0D0.toInt()
-            RoxyState.LISTENING -> "Te escucho" to 0xFF2BE38A.toInt()
-            RoxyState.THINKING -> "Pensando…" to 0xFFFFC857.toInt()
-            RoxyState.SPEAKING -> "Hablando" to 0xFFFF9B32.toInt()
-            RoxyState.OFFLINE -> "Sin conexión" to 0xFFFF5C5C.toInt()
-            RoxyState.MIC_ERROR -> "Sin micrófono" to 0xFFFF5C5C.toInt()
+    /** Velocidad reciente (menos de 15 s) o null si no se sabe. */
+    private fun currentKmh(): Float? {
+        val f = lastFix ?: return null
+        return if (android.os.SystemClock.elapsedRealtime() - f.atElapsedMs <= 15_000L) f.speedKmh else null
+    }
+
+    private fun renderValeria() {
+        if (!::valeriaChip.isInitialized) return
+        valeriaInstalled = ValeriaLink.installed(this)
+        val moving = !ValeriaLink.videoAllowed(currentKmh())
+        lastMoving = moving
+        valeriaFoto.ready = valeriaInstalled
+        // Su foto oficial es el ícono de su app (así la foto no viaja en este repositorio público).
+        if (valeriaInstalled && !valeriaPhotoSet) {
+            try { valeriaFoto.setImageDrawable(packageManager.getApplicationIcon(ValeriaLink.PKG)); valeriaPhotoSet = true } catch (_: Exception) {}
         }
+        val (label, color) = when {
+            !valeriaInstalled -> "No está instalada" to 0xFF8FA0BA.toInt()
+            moving -> "En marcha: solo voz" to 0xFFFFC857.toInt()
+            else -> "Lista para hablar" to 0xFF2FE0D0.toInt()
+        }
+        valeriaChip.text = label
+        valeriaChip.setTextColor(color)
         val d = resources.displayMetrics.density
-        roxyChip.text = label
-        if (::roxyPortrait.isInitialized) { roxyPortrait.setRoxyState(roxyState, roxyEnabled()); roxyWave.setRoxyState(roxyState, roxyEnabled()) }
-        roxyChip.background = GradientDrawable().apply {
-            cornerRadius = 22 * d
+        valeriaChip.background = GradientDrawable().apply {
+            cornerRadius = 14 * d
             setColor(0xCC12181B.toInt())
-            setStroke((2 * d).toInt(), color)
+            setStroke((1.5f * d).toInt(), color)
+        }
+        valeriaNota.text = when {
+            !valeriaInstalled -> "Instálala desde tu Drive, carpeta Valeria Avatar"
+            moving -> "La videollamada abre con el carro parado"
+            else -> "Toca Hablar para conversar"
+        }
+        val videoOk = valeriaInstalled && !moving
+        findViewById<View>(R.id.btnVideo).alpha = if (videoOk) 1f else 0.45f
+        findViewById<View>(R.id.btnHablar).alpha = if (valeriaInstalled) 1f else 0.55f
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        valeriaFrase.text = when {
+            h < 5 -> "«¿Todavía despierto, Pinolito? Manejá con cuidado.»"
+            h < 12 -> "«Buenos días, Pinolito. ¿A dónde vamos?»"
+            h < 18 -> "«¿A dónde vamos hoy, Pinolito?»"
+            else -> "«Buenas noches, Pinolito. ¿Te llevo a la casa?»"
         }
     }
 
-    private fun onRoxyTap() {
-        if (!roxyEnabled()) { toggleRoxy(); return }
-        when (roxyState) {
-            RoxyState.SPEAKING -> roxy.interrupt()
-            RoxyState.LISTENING, RoxyState.THINKING -> roxy.stop()
-            else -> {
-                if (BuildConfig.ROXY_URL.isBlank()) { AppLauncher.toast(this, "Roxy aún no tiene servidor conectado"); return }
-                if (!tokenStore.isPaired()) { showPairDialog(); return }
-                if (!hasMic()) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC); return }
-                if (prefs.getBoolean("roxy_direct", false)) roxy.startDirect() else roxy.startConversation()
+    /** accion: "voz", "video" o null (su chat). La videollamada solo con el carro parado. */
+    private fun openValeria(accion: String?) {
+        if (!ValeriaLink.installed(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("Valeria no está en la radio")
+                .setMessage("Instálala desde tu Drive (DonPinol › Valeria Avatar), la misma de tu teléfono. La primera vez pon tu clave de Gemini en su engranaje. Después toca Hablar.")
+                .setPositiveButton("Entendido", null)
+                .show()
+            renderValeria()
+            return
+        }
+        var a = accion
+        if (a == "video" && !ValeriaLink.videoAllowed(currentKmh())) {
+            AppLauncher.toast(this, "La videollamada abre con el carro parado. Te abro la llamada de voz.")
+            a = "voz"
+        }
+        val datos = try { valeriaDatos(lookup = false) } catch (_: Exception) { null }
+        valeriaOut = ValeriaLink.open(this, a, datos)
+        if (!valeriaOut) AppLauncher.toast(this, "No pude abrir a Valeria")
+        else { lastValeriaSend = 0L; sendValeriaSoon() }
+    }
+
+    /** Lo que Valeria sabe del carro: texto de la calle, velocidad, rumbo, ruta y lugares guardados. */
+    private fun valeriaDatos(lookup: Boolean): JSONObject {
+        val g = gpsContext(lookup)
+        val o = JSONObject().put("ubicacion_estado", g.optString("ubicacion_estado"))
+        for (k in listOf("motivo", "calle", "barrio", "ciudad", "rumbo")) g.optString(k).takeIf { it.isNotBlank() }?.let { o.put(k, it) }
+        lastFix?.let { f ->
+            if (android.os.SystemClock.elapsedRealtime() - f.atElapsedMs <= 30_000L) {
+                f.speedKmh?.let { o.put("kmh", CarLogic.displayKmh(it / 3.6f, true).toDouble()) }
+                // Solo para buscar lugares cerca (OpenStreetMap); al cerebro de Valeria no le llegan coordenadas.
+                o.put("lat", f.lat).put("lon", f.lon)
             }
         }
+        routeInfo?.let { o.put("ruta", it) }
+        val lugares = JSONArray()
+        if (!prefs.getString("addr_home", null).isNullOrBlank()) lugares.put("Casa")
+        if (!prefs.getString("addr_work", null).isNullOrBlank()) lugares.put("Trabajo")
+        places().forEach { lugares.put(it.name) }
+        o.put("lugares", lugares)
+        return o
     }
 
-    /** Empareja esta radio con el servidor de Roxy usando un código de un solo uso que da el dueño. */
-    private fun showPairDialog() {
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            hint = "Código de emparejamiento"
+    /** Se manda en otro hilo (puede buscar la calle en internet). Más seguido con Valeria abierta. */
+    private fun sendValeriaSoon() {
+        if (!valeriaInstalled) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val every = if (valeriaOut) 15_000L else 60_000L
+        if (lastValeriaSend != 0L && now - lastValeriaSend < every) return
+        lastValeriaSend = now
+        if (valeriaExec.isShutdown) return
+        valeriaExec.execute { try { ValeriaLink.send(this, valeriaDatos(lookup = true)) } catch (_: Exception) {} }
+    }
+
+    /** Cada lectura de GPS: actualiza «en marcha / parado» en el panel y le pasa los datos a Valeria. */
+    private fun onSpeedForValeria() {
+        val moving = !ValeriaLink.videoAllowed(currentKmh())
+        if (moving != lastMoving) {
+            renderValeria()
+            // Cambió: Valeria lo sabe ya (en marcha su videollamada se ve como llamada de voz).
+            lastValeriaSend = 0L
         }
-        AlertDialog.Builder(this)
-            .setTitle("Emparejar a Roxy")
-            .setMessage("Escribe el código de un solo uso que te dieron. Sirve una vez y vence pronto.")
-            .setView(input)
-            .setPositiveButton("Emparejar") { _, _ ->
-                val code = PairingRules.normalize(input.text.toString())
-                val url = PairingRules.pairUrl(BuildConfig.ROXY_URL)
-                if (!PairingRules.isValidCode(code) || url == null) {
-                    AppLauncher.toast(this, "Escribe el código completo")
-                    return@setPositiveButton
-                }
-                AppLauncher.toast(this, "Emparejando…")
-                Thread {
-                    val msg = try {
-                        val token = PairingClient.pair(url, code, "DonPinol Car")
-                        if (tokenStore.save(token)) "Listo: Roxy quedó emparejada." else "No pude guardar la credencial en la radio."
-                    } catch (e: Exception) { PairingRules.messageFor(e) }
-                    runOnUiThread { if (!isFinishing) { AppLauncher.toast(this, msg); renderRoxyChip() } }
-                }.start()
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        sendValeriaSoon()
     }
 
-    private fun toggleRoxy() {
-        val on = !roxyEnabled()
-        prefs.edit().putBoolean("roxy_on", on).apply()
-        if (!on) roxy.stop()
-        renderRoxyChip()
-        AppLauncher.toast(this, if (on) "Roxy encendida" else "Roxy apagada")
+    /** Ruta pedida por Valeria: casa, trabajo, un lugar guardado o una dirección. */
+    private fun routeFromValeria(dest: String) {
+        val d = dest.trim().removePrefix("la ").removePrefix("mi ").trim()
+        if (d.isEmpty()) return
+        when {
+            PlaceBook.fixedPlace(d) != null -> goToSaved(d)
+            PlaceBook.find(places(), d) != null -> goToSaved(d)
+            else -> routeToAddress(d.replaceFirstChar { it.uppercase() }, d)
+        }
+        lastValeriaSend = 0L
     }
 
-    /** Saludo de arranque: una vez por sesión, con hora y clima reales. Si no hay internet, sin clima. */
+    /** Si Valeria pidió una ruta mientras la pantalla principal no estaba, se traza al volver (10 minutos). */
+    private fun takePendingRoute() {
+        val d = prefs.getString("ruta_pedida", null) ?: return
+        val t = prefs.getLong("ruta_pedida_t", 0L)
+        prefs.edit().remove("ruta_pedida").remove("ruta_pedida_t").apply()
+        if (System.currentTimeMillis() - t <= RutaReceptor.VALID_MS) routeFromValeria(d)
+    }
+
+    /** Nombre con el que lo saluda (antes «roxy_name»; se conserva lo que ya tenía guardado). */
+    private fun ownerName() = prefs.getString("roxy_name", "Pinol") ?: "Pinol"
+
+    /**
+     * Saludo al encender al estilo de Valeria (pedido de Pinol en el canal del carro, 21 dic 2026), con la voz de la radio:
+     * sin internet, sin servidor y sin gasto. Una vez por encendido; usa el clima solo si ya se conoce.
+     */
     private fun maybeGreet() {
-        if (!roxyEnabled() || roxy.isBusy) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (!SessionGate.shouldGreet(now, prefs.getLong("roxy_last_greet", -1L))) return
         prefs.edit().putLong("roxy_last_greet", now).apply()
-        // Saludo al estilo de Valeria, con la voz de la radio: sin internet, sin servidor y sin gasto.
-        // Saluda al instante: usa el clima solo si ya se conoce (no espera a internet).
         Thread {
             val w = lastWeather
             val cal = Calendar.getInstance(nicaragua).apply { timeInMillis = shownNow() }
             val hour = cal.get(Calendar.HOUR_OF_DAY)
             val idx = ValeriaGreeting.pick(hour, (System.nanoTime() % 1000).toInt(), prefs.getInt("vale_greet_last", -1))
             prefs.edit().putInt("vale_greet_last", idx).apply()
-            val text = ValeriaGreeting.build(roxyName(), hour, cal.get(Calendar.MINUTE), idx, w)
-            runOnUiThread { if (!isFinishing) roxy.warnLocally(text) }
+            val text = ValeriaGreeting.build(ownerName(), hour, cal.get(Calendar.MINUTE), idx, w)
+            runOnUiThread { if (!isFinishing) voz.say(text) }
         }.start()
     }
 
@@ -897,26 +911,8 @@ class MainActivity : Activity(), LocationListener {
         return fresh
     }
 
-    /** Datos reales que Roxy puede usar para contestar (hora, fecha, clima). Fuera del hilo principal. */
-    private fun roxyContext(): JSONObject {
-        val cal = Calendar.getInstance()
-        val o = JSONObject()
-            .put("hora", Greeting.timePhrase(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE)))
-            .put("fecha", SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy", Locale("es")).format(Date()))
-        val w = weatherNow()
-        if (w == null) o.put("clima", "no disponible")
-        else {
-            o.put("temperatura_c", w.tempC)
-            Greeting.condition(w.code)?.let { o.put("clima", it) }
-            w.rainChancePct?.let { o.put("probabilidad_lluvia_hoy_pct", it) }
-            o.put("clima_consultado_hace_min", (System.currentTimeMillis() - w.fetchedAtMillis) / 60000)
-        }
-        o.put("ubicacion_gps", gpsContext())
-        return o
-    }
-
-    /** Lo que Roxy sabe de la posicion ahora (estado, hora de fijacion, precision, rumbo, velocidad, calle). */
-    private fun gpsContext(): JSONObject {
+    /** Lo que Valeria sabe de la posicion ahora (estado, hora de fijacion, precision, rumbo, velocidad, calle). */
+    private fun gpsContext(lookup: Boolean = true): JSONObject {
         val now = android.os.SystemClock.elapsedRealtime()
         val fix = lastFix
         val perm = Build.VERSION.SDK_INT < 23 ||
@@ -924,7 +920,8 @@ class MainActivity : Activity(), LocationListener {
         val provider = try { locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true } catch (_: Exception) { false }
         // Direccion solo si la lectura es fresca y precisa; consulta bajo demanda con cache (no por cada fijacion).
         val place = if (fix != null && perm && provider && now - fix.atElapsedMs <= GpsContext.FRESH_MS &&
-            (fix.accuracyM ?: Float.MAX_VALUE) <= GpsContext.OK_ACCURACY_M) geocoder.lookup(fix.lat, fix.lon) else null
+            (fix.accuracyM ?: Float.MAX_VALUE) <= GpsContext.OK_ACCURACY_M)
+            (if (lookup) geocoder.lookup(fix.lat, fix.lon)?.also { lastPlace = it } ?: lastPlace else lastPlace) else null
         val m = GpsContext.fields(fix, perm, provider, headingTracker.heading, headingTracker.state(now), place, now)
         val o = JSONObject()
         for ((k, v) in m) o.put(k, v)
@@ -1008,7 +1005,7 @@ class MainActivity : Activity(), LocationListener {
         }
         AlertDialog.Builder(this)
             .setTitle("Dirección de $name")
-            .setMessage("Escribe barrio y ciudad, o toca «Mi ubicación aquí» estando en ese lugar (lo más seguro). Roxy dibuja la ruta en el mapa. Mantén presionado el botón para cambiarla.")
+            .setMessage("Escribe barrio y ciudad, o toca «Mi ubicación aquí» estando en ese lugar (lo más seguro). La ruta se dibuja en este mapa. Mantén presionado el botón para cambiarla.")
             .setView(input)
             .setPositiveButton("Guardar") { _, _ ->
                 prefs.edit().putString(key, input.text.toString().trim()).apply()
@@ -1125,7 +1122,6 @@ class MainActivity : Activity(), LocationListener {
         val granted = results.isNotEmpty() && results[0] == PackageManager.PERMISSION_GRANTED
         if (code == REQ_LOC && granted) startGps()
         if (code == REQ_CALL) { val n = pendingCall; pendingCall = null; if (n != null) dial(n, granted) }
-        if (code == REQ_MIC && granted && BuildConfig.ROXY_URL.isNotBlank() && tokenStore.isPaired() && roxyEnabled()) roxy.startConversation()
     }
 
     override fun onLocationChanged(loc: Location) {
@@ -1144,8 +1140,9 @@ class MainActivity : Activity(), LocationListener {
         gauge.setSpeed(shownKmh)
         speedWarning.observe(loc.speed * 3.6f, loc.hasSpeed() && loc.hasAccuracy() && loc.accuracy <= 30f &&
             android.os.SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos in 0L..5_000_000_000L) { phrase ->
-            roxyEnabled() && roxy.warnLocally(phrase)
+            voz.say(phrase)
         }
+        onSpeedForValeria()
 
         if (loc.hasBearing() && shownKmh > CarLogic.MOVING_KMH) {
             heading.text = CarLogic.headingText(loc.bearing)
@@ -1157,14 +1154,14 @@ class MainActivity : Activity(), LocationListener {
             if (CarLogic.countsForTrip(loc.accuracy, shownKmh, dist)) { tripMeters += dist; showTrip() }
         }
         if (loc.accuracy < CarLogic.MAX_ACCURACY_M) lastLoc = loc
-        routeDest?.let { dest ->
+        routeDest?.also { dest ->
             val out = FloatArray(1)
             Location.distanceBetween(loc.latitude, loc.longitude, dest.latitude, dest.longitude, out)
             if (loc.accuracy < CarLogic.MAX_ACCURACY_M && RouteLogic.arrived(out[0])) {
                 val n = routeName
                 clearRoute()
                 AppLauncher.toast(this, "Llegaste a $n")
-                if (roxyEnabled()) roxy.warnLocally("Llegaste a $n")
+                voz.say("Llegaste a $n")
             } else if (!rerouting && routePts.isNotEmpty()) {
                 if (loc.accuracy < CarLogic.MAX_ACCURACY_M) updateNavigation(loc.latitude, loc.longitude)
                 val away = RouteLogic.distanceToRoute(loc.latitude, loc.longitude, routePts)
@@ -1306,8 +1303,6 @@ class MainActivity : Activity(), LocationListener {
 
     companion object {
         private const val REQ_LOC = 10
-        private const val REQ_MIC = 11
-        private const val REQ_MIC_ONLY = 12
         private const val REQ_CALL = 13
     }
 }

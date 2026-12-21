@@ -1,6 +1,6 @@
 package com.donpinol.car
 
-import com.donpinol.car.roxy.Greeting
+import com.donpinol.car.datos.Greeting
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue

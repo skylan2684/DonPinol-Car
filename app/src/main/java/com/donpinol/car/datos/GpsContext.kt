@@ -1,4 +1,4 @@
-package com.donpinol.car.roxy
+package com.donpinol.car.datos
 
 import com.donpinol.car.CarLogic
 import com.donpinol.car.HeadingTracker
@@ -22,7 +22,7 @@ data class PlaceInfo(val road: String?, val area: String?, val city: String?) {
 }
 
 /**
- * Arma lo que Roxy sabe de la posicion. Solo datos reales:
+ * Arma lo que Valeria sabe de la posicion. Solo datos reales:
  * si no hay GPS fresco lo dice (estado ausente/obsoleta/imprecisa) y NO se usa una ciudad por defecto.
  * No incluye coordenadas: al servidor/OpenAI solo llega texto (calle, barrio, ciudad) y el estado.
  */

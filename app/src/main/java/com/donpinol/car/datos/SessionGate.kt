@@ -1,6 +1,6 @@
-package com.donpinol.car.roxy
+package com.donpinol.car.datos
 
-/** Decide si toca saludar: una vez por sesión, no cada vez que se vuelve de otra app. */
+/** Decide si toca saludar: una vez por encendido, no cada vez que se vuelve de otra app. */
 object SessionGate {
     const val GAP_MS = 90L * 60 * 1000
 
