@@ -13,6 +13,21 @@ object Greeting {
         else -> "de la madrugada"
     }
 
+    private val UNITS = arrayOf("", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
+        "diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve",
+        "veinte", "veintiuno", "veintidós", "veintitrés", "veinticuatro", "veinticinco", "veintiséis", "veintisiete",
+        "veintiocho", "veintinueve")
+    private val TENS = arrayOf("", "", "", "treinta", "cuarenta", "cincuenta")
+
+    /** Minutos (1 a 59) en palabras, para que se lean y se escuchen bien: 9 -> "nueve", 42 -> "cuarenta y dos". */
+    fun minuteWords(m: Int): String {
+        val v = m.coerceIn(0, 59)
+        if (v < 30) return UNITS[v]
+        val t = TENS[v / 10]
+        val u = v % 10
+        return if (u == 0) t else "$t y ${UNITS[u]}"
+    }
+
     fun timePhrase(hour: Int, minute: Int): String {
         val h12 = hour % 12
         val verb = if (h12 == 1) "Es la" else "Son las"
@@ -20,7 +35,7 @@ object Greeting {
             0 -> ""
             15 -> " y cuarto"
             30 -> " y media"
-            else -> " y $minute"
+            else -> " y " + minuteWords(minute)
         }
         return "$verb ${HOURS[h12]}$mins ${period(hour)}"
     }

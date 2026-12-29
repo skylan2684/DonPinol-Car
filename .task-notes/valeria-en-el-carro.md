@@ -20,3 +20,17 @@
 - Que Valeria abra desde el panel, la llamada a lo ancho, el micrófono de la radio, rutas pedidas por voz, búsqueda «qué hay cerca».
 - Para que la mente venga del A53, la radio tiene que estar vinculada al buzón vale_iris (código de 6 números en la pantalla
   «Charla de Valeria con Iris» de la radio). Sin vincular, Valeria funciona pero sin la mente del A53.
+
+## 1.0.48 firmada con LLAVE NUEVA (Iris, 29 dic 2026)
+- La llave DonPinol solo existe como secreto de Actions en DonPinol-Firma (privado) y GitHub no arranca trabajos privados por un
+  pago fallido de la cuenta. Pinol eligió instalar de cero con una llave nueva propia de DonPinol Car («Sí, armala»).
+- Llave nueva: almacén PKCS12 `donpinol-car.jks`, alias `donpinolcar`, CN=DonPinol Car, O=Universo Pinol, C=NI, RSA 4096, vence en ~33 años.
+  Huella SHA-256 del certificado: 9725a9f487bc37cc9b8b3a4901c253d2ac171475191f36c33107cfeddfb57e5a.
+  Guardada FUERA de este repo público: carpeta privada del canal donpinol-car de Claude Duet, `/mnt/project-files/.firma/donpinol-car/`
+  (la contraseña está en un archivo al lado; no se escribe en ninguna nota). Todas las versiones futuras se firman con ella.
+- Cambios de esta versión además de lo de Valeria: barra de estado de la radio oculta (vuelve al deslizar desde arriba y se oculta sola),
+  mapa en pantalla completa con un toque corto (vuelve con el botón de arriba a la derecha del mapa o con Atrás),
+  minutos en palabras en el saludo («cinco y nueve»).
+- Compilado en la sesión: `DP_VERSION=48 UNSIGNED=1 gradle :app:testRadioReleaseUnitTest :app:assembleRadioRelease`, zipalign -p 4,
+  apksigner (v1+v2+v3). 119 pruebas pasan. NO probado en la radio ni en emulador (esta máquina no tiene KVM).
+- Para instalarla hay que desinstalar antes la 1.0.36 (otra llave): se pierden Casa, Trabajo y los lugares guardados.

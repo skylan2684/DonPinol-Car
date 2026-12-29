@@ -187,8 +187,33 @@ class MainActivity : Activity(), LocationListener {
         map.onDetach()
     }
 
+    /**
+     * Barra de estado de la radio oculta (así no se ve la hora dos veces). Aparece solo si se desliza
+     * el dedo desde arriba, como en el celular, y se vuelve a ocultar sola. La barra de abajo no se toca.
+     */
+    private fun hideStatusBar() {
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.insetsController?.let {
+                    it.hide(android.view.WindowInsets.Type.statusBars())
+                    it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            }
+        } catch (_: Exception) {}
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideStatusBar()
+    }
+
     override fun onResume() {
         super.onResume()
+        hideStatusBar()
         map.onResume()
         ui.removeCallbacks(clockTick)
         ui.post(clockTick)
@@ -224,7 +249,25 @@ class MainActivity : Activity(), LocationListener {
     }
 
     @Deprecated("Launcher: el botón Atrás no hace nada en la pantalla principal")
-    override fun onBackPressed() { /* Pantalla principal: no salir */ }
+    override fun onBackPressed() {
+        // Pantalla principal: no salir. Si el mapa está en pantalla completa, Atrás lo achica.
+        if (mapFull) setMapFull(false)
+    }
+
+    private var mapFull = false
+
+    /** Mapa en toda la pantalla: se ocultan la barra de arriba, la velocidad, Valeria/música y los accesos de abajo. */
+    private fun setMapFull(full: Boolean) {
+        if (full == mapFull) return
+        mapFull = full
+        val v = if (full) View.GONE else View.VISIBLE
+        for (id in intArrayOf(R.id.header, R.id.speedCard, R.id.rightColumn, R.id.dock)) findViewById<View>(id)?.visibility = v
+        findViewById<android.widget.ImageButton>(R.id.mapExpand)?.apply {
+            setImageResource(if (full) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
+            contentDescription = if (full) "Volver al tamaño normal" else "Mapa en pantalla completa"
+        }
+        map.post { map.invalidate() }
+    }
 
     // ---------------------------------------------------------------- Mapa (OpenStreetMap)
 
@@ -250,6 +293,15 @@ class MainActivity : Activity(), LocationListener {
             }
         }
         map.clipToOutline = true
+        findViewById<View>(R.id.mapExpand).setOnClickListener { setMapFull(!mapFull) }
+        // Un toque corto en el mapa (sin arrastrar) lo pone en pantalla completa; arrastrar sigue moviéndolo.
+        map.overlays.add(org.osmdroid.views.overlay.MapEventsOverlay(object : org.osmdroid.events.MapEventsReceiver {
+            override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+                if (!mapFull) { setMapFull(true); return true }
+                return false
+            }
+            override fun longPressHelper(p: GeoPoint?): Boolean = false
+        }))
         findViewById<View>(R.id.mapZoomIn).setOnClickListener { map.controller.zoomIn() }
         findViewById<View>(R.id.mapZoomOut).setOnClickListener { map.controller.zoomOut() }
         findViewById<View>(R.id.mapRecenter).setOnClickListener {

@@ -12,7 +12,11 @@ class GreetingTest {
         assertEquals("Es la una y media de la tarde", Greeting.timePhrase(13, 30))
         assertEquals("Son las doce de la madrugada", Greeting.timePhrase(0, 0))
         assertEquals("Son las once y cuarto de la noche", Greeting.timePhrase(23, 15))
-        assertEquals("Son las siete y 5 de la noche", Greeting.timePhrase(19, 5))
+        assertEquals("Son las siete y cinco de la noche", Greeting.timePhrase(19, 5))
+        assertEquals("Son las cinco y nueve de la tarde", Greeting.timePhrase(17, 9))
+        assertEquals("Son las diez y cuarenta y dos de la mañana", Greeting.timePhrase(10, 42))
+        assertEquals("Son las tres y veintiuno de la tarde", Greeting.timePhrase(15, 21))
+        assertEquals("Son las ocho y cincuenta de la noche", Greeting.timePhrase(20, 50))
     }
 
     @Test fun greetingWithClearWeather() {
