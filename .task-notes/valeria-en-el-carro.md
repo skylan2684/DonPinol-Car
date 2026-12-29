@@ -38,3 +38,8 @@
   Reemplaza a la 1.0.48 en la tienda y en Drive (la 1.0.48 nunca se instaló). En Drive quedan 1.0.49 y 1.0.36 (la última probada en la radio).
 - La rutina trig_01Su72fgsmsAebh3EVR3iCTc (1 ene 2027, canal valeria) sigue activa y pide firmar la 1.0.40 con la llave DonPinol:
   NO debe hacerse (pisaría esta versión con otra llave). Avisado al hilo de Valeria y al canal.
+- 1.0.50 (29 dic): Pinol probó la 1.0.49 en la radio (barra oculta y flecha OK). Pidió el mapa grande de borde a borde con los botones abajo:
+  ahora en pantalla completa se ocultan cabecera, velocidad, Valeria/música, barra de abajo y el título «Navegación"; sin márgenes ni bordes;
+  Casa/Trabajo/Abrir mapa abajo a la izquierda y salir/centrar/+/−/brillo en fila abajo a la derecha, flotando; el aviso de OSM pasa arriba.
+  Aviso «Sin internet: el mapa se carga al conectar» sobre el mapa cuando no hay red (el mapa salió en cuadrícula: tras desinstalar se perdió
+  lo guardado y no había datos; no se pudo verificar la descarga de mapas desde la sesión). En Drive: 1.0.50 y 1.0.49.

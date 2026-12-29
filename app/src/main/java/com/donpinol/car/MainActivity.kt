@@ -255,17 +255,99 @@ class MainActivity : Activity(), LocationListener {
     private var mapFull = false
 
     /** Mapa en toda la pantalla: se ocultan la barra de arriba, la velocidad, Valeria/música y los accesos de abajo. */
+    private var copyright: CopyrightOverlay? = null
+
+    /** Medidas originales del mapa para volver del modo pantalla completa tal como estaba. */
+    private class MapLayoutBackup(
+        val rootPad: IntArray, val rootWeightSum: Float, val rowLp: android.widget.LinearLayout.LayoutParams,
+        val panelBg: android.graphics.drawable.Drawable?, val panelPad: IntArray,
+        val frameLp: android.widget.LinearLayout.LayoutParams, val frameBg: android.graphics.drawable.Drawable?,
+        val btnRowLp: android.view.ViewGroup.LayoutParams, val btnRowIndex: Int,
+        val controlsLp: android.widget.FrameLayout.LayoutParams, val controlChildLps: List<android.view.ViewGroup.LayoutParams>
+    )
+    private var mapBackup: MapLayoutBackup? = null
+
+    /**
+     * Mapa en toda la pantalla del carro, de borde a borde: se oculta todo lo demás y los botones
+     * (Casa, Trabajo, Abrir mapa, salir, centrar, +, −, brillo) quedan en una fila abajo, encima del mapa.
+     */
     private fun setMapFull(full: Boolean) {
         if (full == mapFull) return
         mapFull = full
+        val d = resources.displayMetrics.density
+        val dp = { x: Int -> (x * d).toInt() }
+        val mainRow = findViewById<android.widget.LinearLayout>(R.id.mainRow)
+        val root = mainRow.parent as android.widget.LinearLayout
+        val panel = findViewById<android.widget.LinearLayout>(R.id.mapPanel)
+        val frame = findViewById<android.widget.FrameLayout>(R.id.mapFrame)
+        val btnRow = findViewById<android.widget.LinearLayout>(R.id.mapBtnRow)
+        val controls = findViewById<android.widget.LinearLayout>(R.id.mapControls)
         val v = if (full) View.GONE else View.VISIBLE
-        for (id in intArrayOf(R.id.header, R.id.speedCard, R.id.rightColumn, R.id.dock)) findViewById<View>(id)?.visibility = v
+        for (id in intArrayOf(R.id.header, R.id.speedCard, R.id.rightColumn, R.id.dock, R.id.mapTitle)) findViewById<View>(id)?.visibility = v
+
+        if (full) {
+            val b = MapLayoutBackup(
+                intArrayOf(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom), root.weightSum,
+                android.widget.LinearLayout.LayoutParams(mainRow.layoutParams as android.widget.LinearLayout.LayoutParams),
+                panel.background, intArrayOf(panel.paddingLeft, panel.paddingTop, panel.paddingRight, panel.paddingBottom),
+                android.widget.LinearLayout.LayoutParams(frame.layoutParams as android.widget.LinearLayout.LayoutParams), frame.background,
+                btnRow.layoutParams, panel.indexOfChild(btnRow),
+                android.widget.FrameLayout.LayoutParams(controls.layoutParams as android.widget.FrameLayout.LayoutParams),
+                (0 until controls.childCount).map { controls.getChildAt(it).layoutParams }
+            )
+            mapBackup = b
+            root.setPadding(0, 0, 0, 0)
+            root.weightSum = 0f   // sin header ni barra de abajo, la fila del mapa ocupa todo el alto
+            (mainRow.layoutParams as android.widget.LinearLayout.LayoutParams).apply { topMargin = 0; bottomMargin = 0 }
+            mainRow.requestLayout()
+            panel.background = null
+            panel.setPadding(0, 0, 0, 0)
+            panel.clipToOutline = false
+            (frame.layoutParams as android.widget.LinearLayout.LayoutParams).apply { topMargin = 0; bottomMargin = 0 }
+            frame.background = null
+            frame.clipToOutline = false
+            map.clipToOutline = false
+            // Casa / Trabajo / Abrir mapa: abajo a la izquierda, flotando sobre el mapa.
+            panel.removeView(btnRow)
+            frame.addView(btnRow, android.widget.FrameLayout.LayoutParams(
+                (resources.displayMetrics.widthPixels * 0.5f).toInt(), dp(48),
+                android.view.Gravity.BOTTOM or android.view.Gravity.START).apply { setMargins(dp(10), 0, 0, dp(10)) })
+            // Salir, centrar, +, −, brillo: en fila, abajo a la derecha.
+            controls.orientation = android.widget.LinearLayout.HORIZONTAL
+            controls.layoutParams = android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.BOTTOM or android.view.Gravity.END).apply { setMargins(0, 0, dp(10), dp(14)) }
+            for (i in 0 until controls.childCount) {
+                controls.getChildAt(i).layoutParams = android.widget.LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = if (i == 0) 0 else dp(8) }
+            }
+            // El aviso de OpenStreetMap pasa arriba para que los botones no lo tapen.
+            copyright?.setAlignBottom(false)
+        } else {
+            val b = mapBackup ?: return
+            root.setPadding(b.rootPad[0], b.rootPad[1], b.rootPad[2], b.rootPad[3])
+            root.weightSum = b.rootWeightSum
+            mainRow.layoutParams = b.rowLp
+            panel.background = b.panelBg
+            panel.setPadding(b.panelPad[0], b.panelPad[1], b.panelPad[2], b.panelPad[3])
+            panel.clipToOutline = true
+            frame.layoutParams = b.frameLp
+            frame.background = b.frameBg
+            frame.clipToOutline = true
+            map.clipToOutline = true
+            frame.removeView(btnRow)
+            panel.addView(btnRow, b.btnRowIndex.coerceAtMost(panel.childCount), b.btnRowLp)
+            controls.orientation = android.widget.LinearLayout.VERTICAL
+            controls.layoutParams = b.controlsLp
+            for (i in 0 until controls.childCount) b.controlChildLps.getOrNull(i)?.let { controls.getChildAt(i).layoutParams = it }
+            copyright?.setAlignBottom(true)
+        }
         findViewById<android.widget.ImageButton>(R.id.mapExpand)?.apply {
             setImageResource(if (full) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
             contentDescription = if (full) "Volver al tamaño normal" else "Mapa en pantalla completa"
         }
         map.post { map.invalidate() }
     }
+
 
     // ---------------------------------------------------------------- Mapa (OpenStreetMap)
 
@@ -334,7 +416,8 @@ class MainActivity : Activity(), LocationListener {
 
         applyMapBrightness(mapBrightness)
 
-        map.overlays.add(CopyrightOverlay(this))
+        copyright = CopyrightOverlay(this)
+        map.overlays.add(copyright)
 
         val d = resources.displayMetrics.density
         val dot = GradientDrawable().apply {
@@ -1129,6 +1212,8 @@ class MainActivity : Activity(), LocationListener {
     private fun updateStatusIcons() {
         val online = isOnline()
         wifi.alpha = if (online) 1f else 0.25f
+        // Sin internet el mapa no puede bajar calles nuevas: se avisa en vez de dejar la cuadrícula vacía.
+        findViewById<View>(R.id.mapOffline)?.visibility = if (online) View.GONE else View.VISIBLE
 
         val btOn = try {
             if (Build.VERSION.SDK_INT >= 31 &&
