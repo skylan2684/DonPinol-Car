@@ -29,11 +29,6 @@
                         <TextView android:id="@+id/trip" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="0.0 km" android:textColor="#F3F8FF" android:textSize="19sp" android:textStyle="bold"/>
                     </LinearLayout>
                 </LinearLayout>
-                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#426067"/>
-                <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:orientation="vertical">
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Hora" android:textSize="12sp" android:textColor="#AEBFC4"/>
-                    <TextView android:id="@+id/clock2" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="19sp" android:textStyle="bold" android:textColor="#F3F8FF"/>
-                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
         <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="48" android:background="@drawable/future_panel" android:orientation="vertical" android:padding="8dp" android:clipToOutline="true">

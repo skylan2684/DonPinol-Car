@@ -28,9 +28,13 @@
   Huella SHA-256 del certificado: 9725a9f487bc37cc9b8b3a4901c253d2ac171475191f36c33107cfeddfb57e5a.
   Guardada FUERA de este repo público: carpeta privada del canal donpinol-car de Claude Duet, `/mnt/project-files/.firma/donpinol-car/`
   (la contraseña está en un archivo al lado; no se escribe en ninguna nota). Todas las versiones futuras se firman con ella.
-- Cambios de esta versión además de lo de Valeria: barra de estado de la radio oculta (vuelve al deslizar desde arriba y se oculta sola),
+- Cambios de esta versión (1.0.48, y la 1.0.49 que la reemplazó minutos después) además de lo de Valeria: barra de estado de la radio oculta (vuelve al deslizar desde arriba y se oculta sola),
   mapa en pantalla completa con un toque corto (vuelve con el botón de arriba a la derecha del mapa o con Atrás),
   minutos en palabras en el saludo («cinco y nueve»).
 - Compilado en la sesión: `DP_VERSION=48 UNSIGNED=1 gradle :app:testRadioReleaseUnitTest :app:assembleRadioRelease`, zipalign -p 4,
   apksigner (v1+v2+v3). 119 pruebas pasan. NO probado en la radio ni en emulador (esta máquina no tiene KVM).
 - Para instalarla hay que desinstalar antes la 1.0.36 (otra llave): se pierden Casa, Trabajo y los lugares guardados.
+- 1.0.49 (29 dic, minutos después): se quitó el recuadro «Hora» de la columna izquierda (pedido de Pinol); Rumbo y Viaje ocupan el espacio.
+  Reemplaza a la 1.0.48 en la tienda y en Drive (la 1.0.48 nunca se instaló). En Drive quedan 1.0.49 y 1.0.36 (la última probada en la radio).
+- La rutina trig_01Su72fgsmsAebh3EVR3iCTc (1 ene 2027, canal valeria) sigue activa y pide firmar la 1.0.40 con la llave DonPinol:
+  NO debe hacerse (pisaría esta versión con otra llave). Avisado al hilo de Valeria y al canal.

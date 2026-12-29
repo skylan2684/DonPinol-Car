@@ -79,7 +79,6 @@ class MainActivity : Activity(), LocationListener {
     private lateinit var trip: TextView
     private lateinit var date: TextView
     private lateinit var clock: TextView
-    private lateinit var clock2: TextView
     /** Corrección del reloj con la hora del GPS (0 = el reloj de la radio está bien). */
     @Volatile private var clockSkewMs = 0L
     private val nicaragua: java.util.TimeZone = java.util.TimeZone.getTimeZone("America/Managua")
@@ -151,7 +150,6 @@ class MainActivity : Activity(), LocationListener {
         trip = findViewById(R.id.trip)
         date = findViewById(R.id.date)
         clock = findViewById(R.id.clock)
-        clock2 = findViewById(R.id.clock2)
         wifi = findViewById(R.id.wifi)
         bt = findViewById(R.id.bt)
         title = findViewById(R.id.title)
@@ -1093,10 +1091,8 @@ class MainActivity : Activity(), LocationListener {
     private fun renderClock() {
         val now = Date(shownNow())
         val top = SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a", Locale("es"))
-        val side = SimpleDateFormat("h:mm a", Locale("es"))
-        top.timeZone = nicaragua; side.timeZone = nicaragua
+        top.timeZone = nicaragua
         clock.text = top.format(now)
-        clock2.text = side.format(now)
         updateDate()
     }
 
